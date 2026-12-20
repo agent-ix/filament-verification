@@ -118,6 +118,7 @@ pub fn assemble_portfolio_report(
     Ok(report)
 }
 
+#[implements("FR-021-AC-2", "FR-021-AC-6")]
 fn validate_collected_evidence(
     core: &Value,
     collected: &MeasuredParserPortfolio,

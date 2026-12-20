@@ -385,6 +385,7 @@ fn require_supported_version(
 /// # Errors
 /// Returns `invalid_wire` for malformed JSON or duplicate keys and preserves
 /// the configured document, nesting, and array resource-limit codes.
+#[implements("FR-016-AC-3")]
 pub fn parse_strict_bounded_json(bytes: &[u8]) -> Result<Value, VerificationError> {
     if bytes.len() > MAX_JSON_BYTES {
         return Err(refusal(
