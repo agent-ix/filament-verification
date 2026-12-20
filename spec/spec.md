@@ -78,7 +78,7 @@ retained reports, and continuous-integration checks in this repository.
 - A parser portfolio outside the reviewed bounded syntax profile or a general parser-effectiveness claim.
 - Qualification of every `fsl` command, semantic stage, corpus, caller,
   environment, platform, or later candidate revision from one production profile.
-- Changes to Agent A-owned FS02/FS05 or parser/compiler producers, Agent C-owned
+- Changes to Specification's shared-reference contract or parser/compiler producers, Agent C-owned
   Engineering Assurance, Quoin orchestration or evidence storage, Agent D work,
   contract-agent-c work, or a production caller owned by another repository.
 - A VP04 native process profile for an operating system other than the exact reviewed Linux environment.
@@ -128,6 +128,9 @@ lives under `integration/`. Criterion-level verification coverage is indexed in
 
 ## 5. Requirements Index
 
+Historical passes record the earlier contract and bounded parser run. Current
+qualification for the changed shared-reference and VP04 routes is pending.
+
 | ID | Title | Status |
 |----|-------|--------|
 | US-001 | Plan portable verification work | Groundwork implemented |
@@ -135,12 +138,12 @@ lives under `integration/`. Criterion-level verification coverage is indexed in
 | US-003 | Detect compatibility regressions locally | Groundwork implemented |
 | US-004 | Qualify one fsl production profile | Proposed |
 | US-005 | Execute complete-V1 verification methods | Specified; implementation pending |
-| FR-001 | Validate the five public contracts | Implemented; verified |
-| FR-002 | Derive runtime contract behavior from the schema | Implemented; verified |
-| FR-003 | Validate every fixture through an explicit handler | Implemented; verified |
+| FR-001 | Validate the five public contracts | Current structural validation pending |
+| FR-002 | Derive runtime contract behavior from the schema | Current generation and validator qualification pending |
+| FR-003 | Validate every fixture through an explicit handler | Current fixture dispositions pending verification |
 | FR-004 | Adapt Quoin catalog and advice without changing meaning | Implemented; verified |
 | FR-005 | Build prerequisite-aware verification plans | Implemented; verified |
-| FR-006 | Match evidence by exact identity and execution scope | Implemented; verified |
+| FR-006 | Match evidence by exact identity and execution scope | Current typed proof matching pending verification |
 | FR-007 | Preserve independent result findings | Implemented; verified |
 | FR-008 | Canonicalize digest and identity inputs with JCS | Implemented; verified |
 | FR-009 | Retain bounded portfolio failures as results | Implemented; verified |
@@ -149,20 +152,20 @@ lives under `integration/`. Criterion-level verification coverage is indexed in
 | FR-012 | Preserve authored prioritization | Implemented; verified |
 | FR-013 | Emit an actionable prerequisite DAG | Implemented; verified |
 | FR-014 | Construct exact native runner requests | Implemented; verified |
-| FR-015 | Preserve role-specific verification inputs | Implemented; verified |
+| FR-015 | Preserve role-specific verification inputs | Current role-specific proof matching pending verification |
 | FR-016 | Read shared references strictly | Current shape and proof binding specified; qualification pending |
-| FR-017 | Retain oracle dependence without aggregation | Implemented; verified |
+| FR-017 | Retain oracle dependence without aggregation | Current oracle and observation proof matching pending verification |
 | FR-018 | Enforce every evidence freshness bound | Implemented; verified |
-| FR-019 | Execute a bounded native parser portfolio | Implemented; automated evidence verified |
-| FR-020 | Record reproducible portfolio effort | Implemented; automated evidence verified |
-| FR-021 | Bind the portfolio report and human disposition | Implemented |
+| FR-019 | Execute a bounded native parser portfolio | Current execution and proof binding pending qualification |
+| FR-020 | Record reproducible portfolio effort | Current measurement binding pending qualification |
+| FR-021 | Bind the portfolio report and human disposition | Current report and disposition binding pending qualification |
 | FR-022 | Freeze an exact qualification claim | Proposed |
 | FR-023 | Retain an identified qualification corpus | Proposed |
 | FR-024 | Bind independent qualification oracles | Proposed |
 | FR-025 | Produce discriminating qualification results | Proposed |
 | FR-026 | Execute the declared production chain | Proposed |
 | FR-027 | Bind the production qualification disposition | Proposed |
-| FR-028 | Accept the E02 cross-repository contract | Implemented; verified |
+| FR-028 | Accept the E02 cross-repository contract | Current cross-repository qualification pending |
 | FR-029 | Generate and shrink complete-V1 model tests | Specified; implementation pending |
 | FR-030 | Analyze relational and finite-trace hyperproperties | Specified; implementation pending |
 | FR-031 | Execute linked complete-V1 method plans | Specified; implementation pending |

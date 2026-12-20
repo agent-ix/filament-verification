@@ -20,6 +20,10 @@ ceremony. The production profile and corpus remain
 externally blocked, so no production qualification is claimed. The
 rejected JavaScript prototype is not evidence.
 
+For rows marked current qualification pending, previous Rust runs provide
+historical evidence for the earlier contract. Current runs must exercise the
+public provider, fresh producer output and exact proof binding.
+
 ## Test Matrix Rules
 
 1. Every functional acceptance criterion maps to at least one test case.
@@ -42,12 +46,12 @@ rejected JavaScript prototype is not evidence.
 | User Story | Acceptance Criteria | Test Cases | Coverage Status |
 |------------|---------------------|------------|-----------------|
 | US-001 | Ready task; unsafe fault task | TC-001..TC-004, TC-009..TC-011 | ✅ Complete |
-| US-002 | Exact fresh result; competing results | TC-012..TC-017 | ✅ Complete |
-| US-003 | Reordered catalog; adapter failure | TC-005..TC-008, TC-018..TC-020 | ✅ Complete |
+| US-002 | Exact fresh result; competing results | TC-012..TC-017 | 🚧 Current proof qualification pending |
+| US-003 | Reordered catalog; adapter failure | TC-005..TC-008, TC-018..TC-020 | 🚧 Current fixture qualification pending |
 | US-001, US-003 | Qualified selection semantics | TC-010, TC-024, TC-025 | ✅ Complete |
-| US-001 | Actionable native planning and strict references | TC-026..TC-031 | ✅ Complete |
-| US-002 | Conservative freshness and oracle dependence | TC-032, TC-033 | ✅ Complete |
-| US-001, US-002, US-003 | Bounded native parser portfolio, measured effort, and disposition | TC-034..TC-038 | 🚧 Automated evidence complete |
+| US-001 | Actionable native planning and strict references | TC-026..TC-031 | 🚧 Current reference qualification pending |
+| US-002 | Conservative freshness and oracle dependence | TC-032, TC-033 | 🚧 Current oracle proof qualification pending |
+| US-001, US-002, US-003 | Bounded native parser portfolio, measured effort, and disposition | TC-034..TC-038 | 🚧 Current VP04 qualification pending |
 | US-004 | One exact production qualification profile | TC-039..TC-045, IT-004 | 🚧 Planned |
 | US-005 | Complete-V1 methods, replayable evidence, and exact ledger accounting | TC-047..TC-052, IT-005 | 🚧 Task-039/040 development implementation and focused traces are ready for peer review |
 
@@ -55,12 +59,12 @@ rejected JavaScript prototype is not evidence.
 
 | Functional Req | Acceptance Criteria | Test Cases | Coverage Status |
 |----------------|---------------------|------------|-----------------|
-| FR-001 | FR-001-AC-1..5 | TC-001, TC-002 | ✅ Complete |
-| FR-002 | FR-002-AC-1..4 | TC-003, TC-004, TC-028 | ✅ Complete |
-| FR-003 | FR-003-AC-1..3 | TC-005, TC-006 | ✅ Complete |
+| FR-001 | FR-001-AC-1..6 | TC-001, TC-002, TC-046 | 🚧 Current structural validation pending |
+| FR-002 | FR-002-AC-1..4 | TC-003, TC-004, TC-028, TC-046 | 🚧 Current generation and validation qualification pending |
+| FR-003 | FR-003-AC-1..4 | TC-005, TC-006 | 🚧 Current fixture qualification pending |
 | FR-004 | FR-004-AC-1..3 | TC-007, TC-008 | ✅ Complete |
 | FR-005 | FR-005-AC-1..6 | TC-009, TC-010, TC-011 | ✅ Complete |
-| FR-006 | FR-006-AC-1..5 | TC-012, TC-013, TC-014 | ✅ Complete |
+| FR-006 | FR-006-AC-1..6 | TC-012, TC-013, TC-014, TC-031 | 🚧 Current proof qualification pending |
 | FR-007 | FR-007-AC-1..5 | TC-014, TC-015 | ✅ Complete |
 | FR-008 | FR-008-AC-1..4 | TC-016, TC-017 | ✅ Complete |
 | FR-009 | FR-009-AC-1..6 | TC-018, TC-019, TC-020 | ✅ Complete |
@@ -69,20 +73,20 @@ rejected JavaScript prototype is not evidence.
 | FR-012 | FR-012-AC-1..2 | TC-025 | ✅ Complete |
 | FR-013 | FR-013-AC-1..5 | TC-026, TC-030 | ✅ Complete |
 | FR-014 | FR-014-AC-1..4 | TC-027, TC-030 | ✅ Complete |
-| FR-015 | FR-015-AC-1..5 | TC-028, TC-030 | ✅ Complete |
-| FR-016 | FR-016-AC-1..7 | TC-029, TC-031 | ✅ Implemented against accepted packet |
-| FR-017 | FR-017-AC-1..7 | TC-033 | ✅ Complete |
+| FR-015 | FR-015-AC-1..5 | TC-028, TC-030 | 🚧 Current role-specific proof qualification pending |
+| FR-016 | FR-016-AC-1..8 | TC-029, TC-031 | 🚧 Current reader qualification pending |
+| FR-017 | FR-017-AC-1..7 | TC-033 | 🚧 Current oracle proof qualification pending |
 | FR-018 | FR-018-AC-1..5 | TC-032 | ✅ Complete |
-| FR-019 | FR-019-AC-1..6 | TC-034, TC-035 | ✅ Implemented |
-| FR-020 | FR-020-AC-1..9 | TC-036, TC-037 | ✅ Implemented |
-| FR-021 | FR-021-AC-1..5 | TC-037 | ✅ Implemented |
+| FR-019 | FR-019-AC-1..7 | TC-034, TC-035, TC-037 | 🚧 Current execution qualification pending |
+| FR-020 | FR-020-AC-1..10 | TC-036, TC-037 | 🚧 Current measurement binding qualification pending |
+| FR-021 | FR-021-AC-1..7 | TC-037 | 🚧 Current report binding qualification pending |
 | FR-022 | FR-022-AC-1..5 | TC-039, IT-004 | 🚧 Planned |
-| FR-023 | FR-023-AC-1..4 | TC-040, IT-004 | ✅ Rust boundary implemented; production corpus blocked |
-| FR-024 | FR-024-AC-1..4 | TC-041, IT-004 | ✅ Rust boundary implemented |
+| FR-023 | FR-023-AC-1..5 | TC-040, IT-002, IT-004 | 🚧 Current corpus proof qualification pending |
+| FR-024 | FR-024-AC-1..5 | TC-041, IT-002, IT-004 | 🚧 Current oracle execution proof qualification pending |
 | FR-025 | FR-025-AC-1..6 | TC-042, IT-004 | 🚧 Planned |
 | FR-026 | FR-026-AC-1..4 | TC-043, IT-004 | 🚧 Planned |
 | FR-027 | FR-027-AC-1..5 | TC-045, IT-004 | 🚧 Planned |
-| FR-028 | FR-028-AC-1..3 | TC-002, TC-029, TC-031, TC-046 | ✅ Complete |
+| FR-028 | FR-028-AC-1..3 | TC-002, TC-029, TC-031, TC-046 | 🚧 Current cross-repository qualification pending |
 | FR-029 | FR-029-AC-1..3 | TC-047, IT-005 | ✅ Complete |
 | FR-030 | FR-030-AC-1..3 | TC-048, IT-005 | ✅ Complete |
 | FR-031 | FR-031-AC-1..3 | TC-049, IT-005 | ✅ Complete |
@@ -124,18 +128,18 @@ rejected JavaScript prototype is not evidence.
 
 | Test ID | Title | Type | Priority | Traces To | Status |
 |---------|-------|------|----------|-----------|--------|
-| TC-001 | Accept only five public contract kinds | Unit | P0 | FR-001-AC-1..FR-001-AC-2 | ✅ Passed |
-| TC-002 | Reject contradictory and malformed contracts | Unit | P0 | FR-001-AC-3..FR-001-AC-5 | ✅ Passed |
-| TC-003 | Derive runtime definitions from schema | Static | P0 | FR-002-AC-1..FR-002-AC-2, NFR-002-AC-1 | ✅ Passed |
+| TC-001 | Accept only five public contract kinds | Unit | P0 | FR-001-AC-1..FR-001-AC-2 | 🚧 Current qualification pending |
+| TC-002 | Reject contradictory and malformed contracts | Unit | P0 | FR-001-AC-3..FR-001-AC-5 | 🚧 Current qualification pending |
+| TC-003 | Derive runtime definitions from schema | Static | P0 | FR-002-AC-1..FR-002-AC-2, NFR-002-AC-1 | 🚧 Current qualification pending |
 | TC-004 | Reject invalid plan dependency graphs | Unit | P1 | FR-002-AC-3 | ✅ Passed |
-| TC-005 | Execute schema against every retained fixture | Integration | P0 | FR-003-AC-1, NFR-002-AC-2 | ✅ Passed |
+| TC-005 | Execute schema against every retained fixture | Integration | P0 | FR-003-AC-1, FR-003-AC-4, NFR-002-AC-2 | 🚧 Current qualification pending |
 | TC-006 | Reject unhandled fixture and inspect CI | Integration | P1 | FR-003-AC-2..FR-003-AC-3, NFR-002-AC-2 | ✅ Passed |
 | TC-007 | Preserve complete Quoin method records | Unit | P0 | FR-004-AC-1 | ✅ Passed |
 | TC-008 | Qualify catalog conflicts and advice | Unit | P0 | FR-004-AC-2..FR-004-AC-3, NFR-003-AC-1 | ✅ Passed |
 | TC-009 | Build ready tasks across input kinds | Unit | P0 | FR-005-AC-1..FR-005-AC-2 | ✅ Passed |
 | TC-010 | Expose unsupported and blocked work | Unit | P0 | FR-005-AC-3..FR-005-AC-5 | ✅ Passed |
 | TC-011 | Reject ambiguous compatible capability | Unit | P1 | FR-005-AC-6 | ✅ Passed |
-| TC-012 | Reject every evidence-binding mismatch | Property | P0 | FR-006-AC-1..FR-006-AC-2, NFR-001-AC-2 | ✅ Passed |
+| TC-012 | Reject every evidence-binding mismatch | Property | P0 | FR-006-AC-1..FR-006-AC-2, NFR-001-AC-2 | 🚧 Current qualification pending |
 | TC-013 | Refuse ambiguous or malformed identity | Unit | P0 | FR-006-AC-3..FR-006-AC-4, NFR-001-AC-2 | ✅ Passed |
 | TC-014 | Distinguish freshness and result states | Unit | P0 | FR-006-AC-5, FR-007-AC-1, NFR-003-AC-1 | ✅ Passed |
 | TC-015 | Retain findings and ownership fields | Unit | P0 | FR-007-AC-2..FR-007-AC-5, NFR-001-AC-2, NFR-003-AC-1 | ✅ Passed |
@@ -150,25 +154,25 @@ rejected JavaScript prototype is not evidence.
 | TC-025 | Retain authored policy and reject ordinal scoring | Unit | P0 | FR-012-AC-1..FR-012-AC-2 | ✅ Passed |
 | TC-026 | Retain every actionable prerequisite | Property | P0 | FR-013-AC-1..FR-013-AC-5 | ✅ Passed |
 | TC-027 | Authorize only bounded native runner requests | Property | P0 | FR-005-AC-2, FR-013-AC-2, FR-014-AC-1..FR-014-AC-4 | ✅ Passed |
-| TC-028 | Reject cross-variant verification inputs | Property | P0 | FR-002-AC-4, FR-015-AC-1..FR-015-AC-4, NFR-002-AC-3 | ✅ Passed |
-| TC-029 | Refuse malformed or unsupported shared references | Property | P0 | FR-016-AC-1..FR-016-AC-6 | ✅ Implemented |
-| TC-030 | Build a heterogeneous parser portfolio plan | Integration | P0 | FR-013-AC-2, FR-014-AC-1..FR-014-AC-2, FR-015-AC-3, FR-015-AC-5 | ✅ Passed |
-| TC-031 | Execute the independent shared-reference consumer | Integration | P0 | FR-016-AC-1..FR-016-AC-7 | ✅ Passed |
+| TC-028 | Reject cross-variant verification inputs | Property | P0 | FR-015-AC-1..FR-015-AC-4, NFR-002-AC-3 | 🚧 Current qualification pending |
+| TC-029 | Refuse malformed or unsupported shared references | Property | P0 | FR-016-AC-1..FR-016-AC-6, FR-016-AC-8 | 🚧 Current qualification pending |
+| TC-030 | Build a heterogeneous parser portfolio plan | Integration | P0 | FR-013-AC-2, FR-014-AC-1..FR-014-AC-2, FR-015-AC-3, FR-015-AC-5 | 🚧 Current qualification pending |
+| TC-031 | Execute the independent shared-reference consumer | Integration | P0 | FR-006-AC-6, FR-016-AC-1..FR-016-AC-8, FR-021-AC-7 | 🚧 Current qualification pending |
 | TC-032 | Apply the earliest evidence freshness bound | Unit | P0 | FR-018-AC-1..FR-018-AC-5 | ✅ Passed |
-| TC-033 | Retain correlated and unknown oracle dependence | Property | P0 | FR-017-AC-1..FR-017-AC-7 | ✅ Passed |
-| TC-034 | Execute native parser baseline and adverse cases | Integration | P0 | FR-019-AC-1..FR-019-AC-2 | ✅ Passed |
-| TC-035 | Retain parser portfolio gaps and stale evidence | Property | P0 | FR-019-AC-3..FR-019-AC-6 | ✅ Passed |
-| TC-036 | Record reproducible effort observations | Benchmark | P0 | FR-020-AC-1..FR-020-AC-5, FR-020-AC-8..FR-020-AC-9 | ✅ Passed |
-| TC-037 | Bind portfolio disposition and claim limits | Integration | P0 | FR-020-AC-6..FR-020-AC-7, FR-021-AC-1..FR-021-AC-5, NFR-003-AC-2 | ✅ Passed |
+| TC-033 | Retain correlated and unknown oracle dependence | Property | P0 | FR-017-AC-1..FR-017-AC-7 | 🚧 Current qualification pending |
+| TC-034 | Execute native parser baseline and adverse cases | Integration | P0 | FR-019-AC-1..FR-019-AC-2 | 🚧 Current qualification pending |
+| TC-035 | Retain parser portfolio gaps and stale evidence | Property | P0 | FR-019-AC-3..FR-019-AC-6 | 🚧 Current qualification pending |
+| TC-036 | Record reproducible effort observations | Benchmark | P0 | FR-020-AC-1..FR-020-AC-5, FR-020-AC-8..FR-020-AC-9 | 🚧 Current qualification pending |
+| TC-037 | Bind portfolio disposition and claim limits | Integration | P0 | FR-019-AC-7, FR-020-AC-6..FR-020-AC-7, FR-020-AC-10, FR-021-AC-1..FR-021-AC-7, NFR-003-AC-2 | 🚧 Current qualification pending |
 | TC-038 | Bound native parser process execution | Integration | P0 | NFR-006-AC-1..NFR-006-AC-8 | ✅ Complete |
 | TC-039 | Freeze and reject qualification profiles | Property | P0 | FR-022-AC-1..FR-022-AC-5 | 🚧 In progress |
-| TC-040 | Qualify corpus population and lineage | Property | P0 | FR-023-AC-1..FR-023-AC-4 | ✅ Passed |
-| TC-041 | Classify oracle independence and disagreement | Integration | P0 | FR-024-AC-1..FR-024-AC-4 | ✅ Passed |
+| TC-040 | Qualify corpus population and lineage | Property | P0 | FR-023-AC-1..FR-023-AC-4 | 🚧 Current qualification pending |
+| TC-041 | Classify oracle independence and disagreement | Integration | P0 | FR-024-AC-1..FR-024-AC-5 | 🚧 Current qualification pending |
 | TC-042 | Run generative, metamorphic, differential, and mutation evidence | Property | P0 | FR-025-AC-1..FR-025-AC-6, FR-025-CON-1..FR-025-CON-4, NFR-004-AC-1..NFR-004-AC-3 | 🚧 Planned |
 | TC-043 | Execute and refuse the production chain | Integration | P0 | FR-026-AC-1..FR-026-AC-4 | 🚧 Planned |
 | TC-044 | Measure and reproduce the exact production profile | Benchmark | P0 | NFR-007-AC-1..NFR-007-AC-4, NFR-008-AC-1..NFR-008-AC-2, NFR-008-AC-4 | 🚧 Planned |
 | TC-045 | Seal and bind the qualification disposition | Integration | P0 | FR-027-AC-1..FR-027-AC-5, NFR-008-AC-3 | 🚧 Planned |
-| TC-046 | Accept E02 cross-repository contract without result loss | Integration | P0 | FR-028-AC-1..FR-028-AC-3 | ✅ Passed |
+| TC-046 | Accept E02 cross-repository contract without result loss | Integration | P0 | FR-001-AC-6, FR-002-AC-4, FR-028-AC-1..FR-028-AC-3 | 🚧 Current qualification pending |
 | TC-047 | Model generation and domain-valid shrinking | Property | P0 | FR-029-AC-1..FR-029-AC-3, FR-029-CON-1..FR-029-CON-3, NFR-009 | ✅ Passed |
 | TC-048 | Relational and finite-trace hyperproperty analysis | Property | P0 | FR-030-AC-1..FR-030-AC-3, FR-030-CON-1..FR-030-CON-3, NFR-009 | ✅ Passed |
 | TC-049 | Linked method plan execution and accounting | Property | P0 | FR-031-AC-1..FR-031-AC-3, FR-031-CON-1..FR-031-CON-2, NFR-009 | ✅ Passed |
@@ -198,8 +202,8 @@ rejected JavaScript prototype is not evidence.
 | TC-027 | applicable | ready | complete qualified runner | bounded request and invocation allowed |
 | TC-027 | applicable | blocked | incomplete fault authorization | null runner request and invocation refused |
 | TC-030 | parser property | differential relation | manual review | distinct inputs and eligibility retained |
-| TC-029 | supported semantic ref | reordered unique features | exact canonical identity | accepted as the same feature set |
-| TC-029 | supported semantic ref | duplicate feature | exact canonical identity | refused before planning |
+| TC-029 | supported semantic ref | reordered unique features | full typed reference | accepted as the same feature set |
+| TC-029 | supported semantic ref | duplicate feature | decoded feature set | refused before planning |
 | TC-032 | result expiry earlier | obligation expiry later | exact boundary | fresh at boundary; stale after |
 | TC-032 | result expiry later | obligation expiry earlier | exact boundary | fresh at boundary; stale after |
 | TC-033 | distinct techniques | shared observation | declared independent | correlated finding; no independence claim |
@@ -317,14 +321,14 @@ rejected JavaScript prototype is not evidence.
 | ERR-013 | Required work lacks a prerequisite or budget | TC-026 | Blocked task and actionable setup dependency |
 | ERR-014 | A non-invocable task carries a runner request | TC-027 | Contract or planner refusal |
 | ERR-015 | An input omits a role or carries a cross-variant field | TC-028 | Closed-variant rejection |
-| ERR-016 | Shared reference has a duplicate key, unknown version or feature, wrong role, or mismatched digest | TC-029, TC-031 | Stable pre-planning refusal |
+| ERR-016 | Shared reference has a duplicate key, unknown version or feature, wrong role, inconsistent projection, or same-key wire or byte conflict | TC-029, TC-031 | Stable pre-planning refusal |
 | ERR-017 | Result production is in the future or validity precedes production | TC-032 | `invalid_temporal_order` refusal |
 | ERR-018 | Oracle dependence is unknown, shared, or derived | TC-033 | Retain exact dependence finding; make no independence claim |
 | ERR-019 | Oracle contribution ID is duplicated or a required/conditional field is absent | TC-033 | Schema or `duplicate_oracle_contribution_id` refusal before assessment |
 | ERR-020 | Native parser process or result protocol fails unexpectedly | TC-034 | Failed execution plus not-evaluated logical outcome |
 | ERR-021 | Required portfolio runner, binding, tool, or resource is absent | TC-035 | Blocked task, actionable setup, and no fabricated result |
 | ERR-022 | Measurement sample is interrupted, negative, or bound to another environment | TC-036 | Retained invalid sample with reason; excluded from summaries |
-| ERR-023 | Manual disposition is absent, duplicated, unsupported, or bound to another report | TC-037 | Incomplete or stable refusal; never accepted implicitly |
+| ERR-023 | Manual disposition is absent, duplicated, unsupported, bound to another report, or differs from its proof in reference or bytes | TC-037 | Incomplete or stable refusal; never accepted implicitly |
 | ERR-024 | Native process exceeds time or output bounds | TC-038 | Child terminated and reaped; typed failed result with no logical claim |
 | ERR-025 | Executable path or native response violates the selected process boundary | TC-038 | Refusal before launch or typed failed result after launch |
 | ERR-026 | Measurement observation identity, phase/repetition cardinality, or order is invalid | TC-036 | `invalid_measurement_series` refusal |
@@ -434,7 +438,7 @@ rejected JavaScript prototype is not evidence.
 
 | Integration ID | Purpose | Target Project | Type | Test Cases | Status |
 |----------------|---------|----------------|------|------------|--------|
-| IT-002 | Qualify the shared-reference packet with an independent Rust reader | agent-ix/filament-specification FS02/FS05 | contract | TC-031 | ✅ Implemented |
+| IT-002 | Qualify the current strict Rust reader and exact proof matching | Specification, Contracts, Contract Model and Engineering Assurance | contract | TC-031, TC-037, TC-041 | 🚧 Current qualification pending |
 | IT-004 | Qualify one exact production profile end to end | Exact caller, fsl, portable contracts, Engineering Assurance, and Quoin | command/process/contracts | TC-039..TC-045 | 🚧 Planned; external dependencies gated |
 | IT-005 | Integrate complete-V1 method results through evidence and ledger development boundaries | FSpec checked-package/runtime, filament-analyze, accepted inventory/corpus, and Quoin intake contracts | Rust contracts/providers | TC-047..TC-052 | ✅ SC-01..SC-07 have executable development coverage; production evidence remains a non-blocking explicit state |
 
@@ -442,9 +446,9 @@ rejected JavaScript prototype is not evidence.
 
 | Test Case | Integration | Scenario | Input | Expected | Priority |
 |-----------|-------------|----------|-------|----------|----------|
-| TC-031 | IT-002 | Exact supported shared references | Schema, artifacts, and positive vectors | Every B-used role accepted | P0 |
-| TC-031 | IT-002 | One-axis reference mutations | Adverse vectors and B mutations | Stable refusal before planning | P0 |
-| TC-031 | IT-002 | Unmapped JCS or trace/fault/manual role | Consumer role composition | No permissive fallback; integration fails | P0 |
+| TC-031 | IT-002 | Exact supported shared references | Published schema and current producer output | All six selected roles accepted | P0 |
+| TC-031 | IT-002 | One-axis reference mutations | Historical shapes, raw duplicates and current projection controls | Stable refusal before proof creation | P0 |
+| TC-037 | IT-002 | Report and disposition binding | Retained parser evidence, disposition reference, proof and bytes | Exact inputs seal; independently substituted bindings refuse | P0 |
 | TC-039 | IT-004 | Complete and one-axis-mutated qualification profiles | Owner-authored exact boundary | One immutable profile or explicit refusal/prerequisite | P0 |
 | TC-040 | IT-004 | Representative, boundary, malformed, generated, and mutated corpus | Exact bytes, classes, provenance, rights, and lineage | Complete denominator or explicit gaps | P0 |
 | TC-041 | IT-004 | Independent, shared, derived, absent, and disagreeing oracles | Exact bounded oracle executions | Correct dependence and disagreement findings | P0 |

@@ -5,6 +5,8 @@ type: FR
 relationships:
   - target: "ix://agent-ix/filament-verification/US-004"
     type: "implements"
+  - target: "ix://agent-ix/filament-verification/FR-016"
+    type: "depends_on"
   - target: "ix://agent-ix/filament-verification/FR-022"
     type: "depends_on"
 ---
@@ -74,5 +76,6 @@ rationale.
 
 ## Dependencies
 
-The corpus is scoped by [FR-022](./FR-022-freeze-qualification-claim.md) and feeds
-the oracle and execution requirements.
+The corpus uses strict-reader proofs from [FR-016](./FR-016-read-shared-references-strictly.md),
+is scoped by [FR-022](./FR-022-freeze-qualification-claim.md), and feeds the
+oracle and execution requirements.

@@ -23,13 +23,15 @@ Specification package and positive inputs from current producer output.
 Exercise [TC-029](TC-029-shared-reference-reader.md) controls. Carry a proof
 from the reader through role-specific planning, evidence assessment, report
 assembly and executable lookup with the same feature set in another order.
-Repeat with one member changed. Run the current report with a disposition
-proof and repeat with only the supplied disposition bytes substituted.
+Repeat with one member changed. Run the current report and its disposition
+reference and byte substitution controls from
+[TC-037](TC-037-portfolio-disposition-and-claims.md).
 
 ## Expected Results
 
 All current positive cases pass. Each adverse case receives its named
 refusal before the affected action. Reordered features preserve downstream
-matches. One changed member fails the targeted match. Same-reference
-disposition byte substitution refuses before finalization. Record the
+matches. One changed member fails the targeted match. A swapped disposition
+reference refuses as `unsupported_disposition` and substituted disposition
+bytes under the same reference refuse as `invalid_report_digest`. Record the
 historical versions as refusal inputs.

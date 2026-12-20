@@ -48,7 +48,8 @@ Engineering Assurance execution route.
      members fail matching and same-key wire or byte conflicts refuse.
 3. Execute the real bounded parser portfolio and assemble its report.
    - IT-002-SC-03: Exact evidence seals the report. Changed execution
-     bindings and substituted disposition bytes refuse the affected action.
+     bindings, a swapped disposition reference with the original proof and
+     bytes, and substituted disposition bytes each refuse the affected action.
 4. Exercise exact qualification executable, invocation and result bindings.
    - IT-002-SC-04: The selected invocation and result contribute. Substituted
      executable, request, result or source revision refuses before contribution.

@@ -9,6 +9,8 @@ relationships:
     type: "depends_on"
   - target: "ix://agent-ix/filament-verification/FR-008"
     type: "depends_on"
+  - target: "ix://agent-ix/filament-verification/FR-016"
+    type: "depends_on"
 ---
 # FR-006: Match evidence by exact identity and execution scope
 

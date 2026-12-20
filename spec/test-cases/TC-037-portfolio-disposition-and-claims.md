@@ -29,11 +29,16 @@ measurement context, exclusions, uncertainty, alternative explanations,
 evidence owner, sufficiency field, and claim-limit text.
 
 Use a real current bounded parser run with separately selected source revision
-and producer version. Mutate the candidate proof, selected revision, producer
+and producer version. At admission remove the executable proof, detach it
+from the selected executable, or substitute the executable bytes, one at a
+time. During collection change the selected environment map or substitute
+its proof independently. At report assembly mutate the candidate proof, selected revision, producer
 version, closure, subject sequence, measurement candidate and measurement
-environment one at a time. Substitute only the presented disposition bytes
-under the same validated disposition reference. Compare the saved report
-before and after qualification.
+environment one at a time. Replace only the presented disposition reference
+with another valid `review-disposition` reference and retain the original
+proof and bytes. In a separate case restore the reference and substitute only
+the presented disposition bytes. Compare the saved report before and after
+qualification.
 
 ## Expected Results
 
@@ -45,6 +50,11 @@ remains not-made, supplied reviewer provenance is not called authenticated, and
 the report makes no model, evaluator, production, ROI, delivery, throughput,
 scale, certification, or general-effectiveness claim.
 
-Each changed execution binding refuses as `schema_violation`, and payload
-substitution under the same reference refuses as `invalid_report_digest`.
-The saved report bytes agree with their pre-run values.
+Admission refuses as `identity_mismatch` when the executable proof is missing
+or detached or the executable is substituted. Collection refuses as
+`invalid_measurement_series` when the environment map or proof changes.
+Each changed report execution binding refuses as `schema_violation`. The swapped
+reference refuses as `unsupported_disposition` before byte comparison or
+payload parsing. Payload substitution under the same reference and proof
+refuses as `invalid_report_digest`. The saved report bytes agree with their
+pre-run values.

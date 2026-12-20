@@ -19,13 +19,17 @@ through explicit handlers.
 
 Run `cargo run --locked --bin validate-fixtures` and the traced Rust fixture
 validation test. Check the outcome for each archived input and for current
-advice and fresh bounded-portfolio outputs. Present an unrelated malformed
-input under a registered historical filename. Compare archived inputs with
-their exact pre-run bytes.
+advice and fresh bounded-portfolio outputs. In an isolated fixture directory,
+copy the historical `portfolio.json` under its registered filename and remove
+only the required non-reference field `planRequest.policy.policyId`, leaving
+the known legacy references intact. Validate the mixed-failure fixture.
+Compare archived inputs with their exact pre-run bytes.
 
 ## Expected Results
 
 The validator reports the historical structural refusal and regeneration
 source for portfolio, results and the Quoin catalog export. Current advice
-and fresh current inputs validate. An unrelated malformed fixture fails.
-The archived bytes agree with the pre-run bytes.
+and fresh current inputs validate. The mixed-failure fixture fails with a
+diagnostic for the unrelated missing `policyId`, even though its legacy
+references still trigger the expected shape refusals. The archived bytes
+agree with the pre-run bytes.
