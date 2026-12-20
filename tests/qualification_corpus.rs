@@ -23,7 +23,7 @@ fn digest(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
-fn artifact(kind: &str, identity: &str, bytes: &[u8]) -> Value {
+fn artifact(kind: &str, identity: &str, _bytes: &[u8]) -> Value {
     json!({
         "wireVersion": "ix.shared-reference/2-draft",
         "kind": "artifact",
@@ -32,8 +32,9 @@ fn artifact(kind: &str, identity: &str, bytes: &[u8]) -> Value {
             "kind": kind,
             "authority": "qualification.agent-ix.local",
             "identity": identity,
-            "revision": {"namespace": "qualification-corpus", "value": "r1"},
-            "digest": digest(bytes),
+            "language": null,
+            "semanticProfile": null,
+            "requiredFeatures": [],
             "wire": {"identity": "filament-verification.qualification-corpus/v1", "version": "1"}
         }
     })
@@ -162,27 +163,8 @@ fn proofs(value: &Value, bytes: &BTreeMap<String, Vec<u8>>) -> Vec<ValidatedShar
             .read(
                 &serde_json::to_vec(envelope).expect("reference JSON"),
                 &ReferenceExpectation::Artifact(ArtifactExpectation {
-                    ref_version: value["refVersion"].as_str().expect("refVersion").into(),
-                    kind: value["kind"].as_str().expect("kind").into(),
-                    authority: value["authority"].as_str().expect("authority").into(),
-                    identity: value["identity"].as_str().expect("identity").into(),
-                    revision_namespace: value["revision"]["namespace"]
-                        .as_str()
-                        .expect("namespace")
-                        .into(),
-                    revision_value: value["revision"]["value"]
-                        .as_str()
-                        .expect("revision")
-                        .into(),
-                    digest: value["digest"].as_str().expect("digest").into(),
-                    wire_identity: value["wire"]["identity"]
-                        .as_str()
-                        .expect("wire identity")
-                        .into(),
-                    wire_version: value["wire"]["version"]
-                        .as_str()
-                        .expect("wire version")
-                        .into(),
+                    reference: serde_json::from_value(value.clone())
+                        .expect("current artifact reference"),
                     bytes: Some(retained),
                 }),
             )
@@ -211,24 +193,7 @@ fn proofs_from_independent_readers(
     collect_artifacts(value, &mut envelopes);
     envelopes
         .into_iter()
-        .flat_map(|envelope| {
-            let expected_digest = envelope["value"]["digest"].as_str().expect("digest");
-            let retained = bytes
-                .values()
-                .find(|candidate| digest(candidate) == expected_digest)
-                .expect("retained bytes by digest")
-                .clone();
-            proofs(
-                envelope,
-                &BTreeMap::from([(
-                    envelope["value"]["identity"]
-                        .as_str()
-                        .expect("identity")
-                        .to_owned(),
-                    retained,
-                )]),
-            )
-        })
+        .flat_map(|envelope| proofs(envelope, bytes))
         .collect()
 }
 
@@ -358,7 +323,7 @@ fn remove_field(value: &mut Value, pointer: &str) {
         .expect("field to remove");
 }
 
-fn reseal_replay(manifest: &mut Value, bytes: &mut BTreeMap<String, Vec<u8>>, entry_index: usize) {
+fn reseal_replay(manifest: &Value, bytes: &mut BTreeMap<String, Vec<u8>>, entry_index: usize) {
     let entry = manifest["entries"][entry_index].clone();
     let entry_id = entry["entryId"].as_str().expect("entry id");
     let input_identity = entry["artifactRef"]["value"]["identity"]
@@ -374,9 +339,7 @@ fn reseal_replay(manifest: &mut Value, bytes: &mut BTreeMap<String, Vec<u8>>, en
         .expect("lineage object")
         .remove("replayRunRef");
     let run = replay_run(entry_id, &lineage_claim, &output);
-    bytes.insert(replay_identity.to_owned(), run.clone());
-    manifest["entries"][entry_index]["lineage"]["replayRunRef"]["value"]["digest"] =
-        json!(digest(&run));
+    bytes.insert(replay_identity.to_owned(), run);
 }
 
 #[trace("TC-040", "FR-023-AC-1", "FR-023-AC-4")]
@@ -638,7 +601,7 @@ fn tc_040_refuses_broken_parent_graphs_and_replay_output_drift() {
 
     let (mut valid_chain, mut bytes) = corpus();
     valid_chain["entries"][3]["lineage"]["parentEntryId"] = json!("generated");
-    reseal_replay(&mut valid_chain, &mut bytes, 3);
+    reseal_replay(&valid_chain, &mut bytes, 3);
     assert!(matches!(
         qualify_corpus_manifest(valid_chain.clone(), &profile, &proofs(&valid_chain, &bytes)),
         Ok(QualificationCorpusOutcome::Complete(_))
@@ -647,7 +610,7 @@ fn tc_040_refuses_broken_parent_graphs_and_replay_output_drift() {
     for parent in ["mutation", "missing"] {
         let (mut manifest, mut bytes) = corpus();
         manifest["entries"][3]["lineage"]["parentEntryId"] = json!(parent);
-        reseal_replay(&mut manifest, &mut bytes, 3);
+        reseal_replay(&manifest, &mut bytes, 3);
         let error = qualify_corpus_manifest(manifest.clone(), &profile, &proofs(&manifest, &bytes))
             .expect_err("invalid parent graph");
         assert!(
@@ -679,7 +642,7 @@ fn tc_040_refuses_broken_parent_graphs_and_replay_output_drift() {
         "cycle was refused before the graph gate: {error}"
     );
 
-    let (mut manifest, mut bytes) = corpus();
+    let (manifest, mut bytes) = corpus();
     let mut wrong_run: Value =
         serde_json::from_slice(&bytes["run:generated"]).expect("retained generated replay run");
     wrong_run["outputDigest"] = json!(digest(b"other"));
@@ -687,9 +650,7 @@ fn tc_040_refuses_broken_parent_graphs_and_replay_output_drift() {
         "run:generated".to_owned(),
         serde_json::to_vec(&wrong_run).expect("run JSON"),
     );
-    bytes.insert(wrong_run.0, wrong_run.1.clone());
-    manifest["entries"][2]["lineage"]["replayRunRef"]["value"]["digest"] =
-        json!(digest(&wrong_run.1));
+    bytes.insert(wrong_run.0, wrong_run.1);
     assert!(proofs(&manifest, &bytes).len() > 1);
     assert!(
         qualify_corpus_manifest(manifest.clone(), &profile, &proofs(&manifest, &bytes)).is_err()

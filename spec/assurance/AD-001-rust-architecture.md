@@ -32,13 +32,13 @@ assurance framework.
 
 ## Views
 
-The contract module embeds `contracts/e02-draft-2.schema.json`, resolves its
-shared artifact envelopes from the exact retained shared-reference schema,
-compiles the draft 2020-12 validators once, and exposes generated Rust wire
-types plus vocabularies derived from those schemas. The catalog adapter converts pinned
-Quoin JSON into portable technique records. The planner constructs a validated
-acyclic task graph. The evidence module performs exact JCS-based matching and
-classification. The bounded-portfolio module composes those pure services and
+Verification Contracts publishes the E02 schema bytes, compiled draft 2020-12
+validators, generated Rust wire types, and vocabularies. It resolves the current
+shared-reference schema from Specification. The catalog adapter converts Quoin
+JSON into portable technique records. The planner constructs a validated acyclic
+task graph. Evidence matching uses typed equality for shared references and the
+owning contract's comparisons for other values. The bounded-portfolio module
+composes those pure services and
 converts check violations or execution errors into `TechniqueResult` values.
 
 Public byte-ingestion helpers enforce the 16 MiB document limit before parsing.

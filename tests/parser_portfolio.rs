@@ -9,19 +9,30 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use engineering_assurance::producer_execution::{ContentDigest, ProducerDescriptor};
 use filament_verification::contracts::VerificationErrorCode;
 use filament_verification::evidence::assess_evidence;
 use filament_verification::fixtures::validate_fixture_result_references;
+use filament_verification::measurement::measurement_observation;
 use filament_verification::native_process::{NativeProcessExecutor, NativeProcessOutput};
 use filament_verification::parser_portfolio::{
-    ParserDiagnostic, ParserPortfolioRequest, ParserSource, execute_parser_portfolio,
-    validate_diagnostic_response, validate_native_task, validate_parsed_response,
+    ParserDiagnostic, ParserPortfolioRequest, ParserPortfolioSelection, ParserSource,
+    collect_parser_portfolio_measurements, execute_parser_portfolio, validate_diagnostic_response,
+    validate_native_task, validate_parsed_response,
 };
+use filament_verification::report::{DispositionInput, assemble_portfolio_report};
 use filament_verification::shared_reference::ValidatedSharedReference;
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
+
+#[path = "support/current_reference.rs"]
+mod current_reference;
+#[path = "support/reference_proofs.rs"]
+mod reference_proofs;
+use current_reference::current_specimen;
+use reference_proofs::{artifact_envelope, artifact_proof};
 
 struct Candidate {
     root: TempDir,
@@ -58,8 +69,10 @@ impl Candidate {
 }
 
 fn retained() -> Value {
-    serde_json::from_str(include_str!("../evidence/local-catalog-portfolio.json"))
-        .expect("retained portfolio")
+    current_specimen(
+        serde_json::from_str(include_str!("../evidence/local-catalog-portfolio.json"))
+            .expect("retained portfolio template"),
+    )
 }
 
 fn context(result: &Value, result_id: &str) -> Value {
@@ -85,7 +98,24 @@ fn request(
     candidate: &Candidate,
     formatted_revision: &str,
 ) -> (ParserPortfolioRequest, Vec<ValidatedSharedReference>) {
-    let retained = retained();
+    let mut retained = retained();
+    let subjects = json!([
+        artifact_envelope("source", "vp04:valid", "text/plain"),
+        artifact_envelope("source", "vp04:mutation", "text/plain"),
+    ]);
+    for property in retained["plan"]["inventory"]
+        .as_array_mut()
+        .expect("inventory")
+    {
+        property["subjectRefs"] = subjects.clone();
+        property["dependencyClosure"] = json!("closure:vp04");
+        property["executionScope"]["revision"] = json!("candidate-r1");
+    }
+    for result in retained["results"].as_array_mut().expect("results") {
+        result["subjectRefs"] = subjects.clone();
+        result["dependencyClosure"] = json!("closure:vp04");
+        result["executionScope"]["revision"] = json!("candidate-r1");
+    }
     let results = retained["results"].as_array().expect("retained results");
     let direct = context(&results[0], "VP04-DIRECT");
     let roundtrip = context(&results[1], "VP04-ROUNDTRIP");
@@ -94,9 +124,44 @@ fn request(
     let packet = json!({"results": [results[0].clone(), results[1].clone(), results[0].clone(), results[2].clone()]});
     let references = validate_fixture_result_references(&packet).expect("strict contribution refs");
     let valid_bytes = fs::read(&candidate.valid).expect("valid bytes");
+    let executable_bytes = fs::read(&candidate.executable).expect("candidate bytes");
+    let mutation_bytes = fs::read(&candidate.mutation).expect("mutation bytes");
+    let selection = ParserPortfolioSelection {
+        producer: ProducerDescriptor {
+            name: "filament-verification-local-portfolio".into(),
+            version: "1".into(),
+            source_revision: "candidate-r1".into(),
+            executable: candidate.executable.to_str().unwrap().into(),
+            executable_digest: ContentDigest::of_bytes(&executable_bytes),
+        },
+        candidate: artifact_proof(
+            &artifact_envelope(
+                "executable-projection",
+                "candidate:vp04",
+                "application/octet-stream",
+            ),
+            &executable_bytes,
+        ),
+        subject: artifact_proof(
+            &artifact_envelope("source", "vp04:valid", "text/plain"),
+            &valid_bytes,
+        ),
+        mutation: artifact_proof(
+            &artifact_envelope("source", "vp04:mutation", "text/plain"),
+            &mutation_bytes,
+        ),
+        closure: artifact_proof(
+            &artifact_envelope("dependency-closure", "closure:vp04", "text/plain"),
+            b"declared dependency closure",
+        ),
+        environment: artifact_proof(
+            &artifact_envelope("environment", "environment:vp04", "application/json"),
+            b"{}",
+        ),
+    };
     let diagnostic = json!({
         "status": "refused", "phase": "parse", "code": "invalid_syntax",
-        "source": {"identity": "vp04:mutation", "revision": "fixture:mutation"},
+        "source": {"identity": "vp04:mutation", "digest": format!("sha256:{:x}", Sha256::digest(&mutation_bytes))},
         "path": candidate.mutation.to_string_lossy(),
         "span": {
             "start": {"byte": 249, "line": 6, "column": 1},
@@ -107,10 +172,7 @@ fn request(
     (
         ParserPortfolioRequest {
             execution_id: "VP04-EXECUTION".into(),
-            candidate_digest: format!(
-                "sha256:{:x}",
-                Sha256::digest(fs::read(&candidate.executable).expect("candidate bytes"))
-            ),
+            selection,
             produced_at: retained["producedAt"].as_str().expect("producedAt").into(),
             valid_source: ParserSource {
                 path: candidate.valid.clone(),
@@ -141,6 +203,127 @@ fn request(
         },
         references,
     )
+}
+
+#[test]
+#[trace("FR-019-AC-7", "FR-020-AC-10", "FR-021-AC-7")]
+fn measured_native_portfolio_seals_with_its_exact_selected_proofs() {
+    let native = Candidate::new();
+    let executor = native.executor();
+    let (request, references) = request(&native, "fixture:formatted");
+    let context = json!({
+        "population": "exact parser candidate and fixture pair",
+        "exclusions": ["other parsers"],
+        "clock": "monotonic-process-local",
+        "commandOrder": ["setup", "direct-parse", "parse-format-reparse", "complete-run"],
+        "cacheTreatment": "fresh individual execution directories",
+        "environmentalDifferences": ["none observed"],
+        "uncertainty": "bounded sample",
+        "alternativeExplanations": ["host scheduling"],
+    });
+    let measured = collect_parser_portfolio_measurements(
+        &executor,
+        &request,
+        &references,
+        measurement_observation("setup", "setup", 0, "1", None).expect("setup observation"),
+        &context,
+    )
+    .expect("measured portfolio");
+    let plan = &measured.execution["plan"];
+    let procedure = plan["tasks"]
+        .as_array()
+        .expect("tasks")
+        .iter()
+        .find(|task| task["input"]["kind"] == "manual")
+        .expect("manual task")["input"]["reviewProcedureRef"]
+        .clone();
+    let procedure_proof = artifact_proof(&procedure, b"external review procedure");
+    let core = json!({
+        "schemaVersion": "filament-verification.vp04-report-core/v1",
+        "reportId": "native-current-report",
+        "candidateRef": artifact_envelope("executable-projection", "candidate:vp04", "application/octet-stream"),
+        "subjectRef": artifact_envelope("source", "vp04:valid", "text/plain"),
+        "mutationRef": artifact_envelope("source", "vp04:mutation", "text/plain"),
+        "dependencyClosureRef": artifact_envelope("dependency-closure", "closure:vp04", "text/plain"),
+        "environmentRef": artifact_envelope("environment", "environment:vp04", "application/json"),
+        "commands": measured.execution["commands"], "plan": plan,
+        "taskIds": plan["tasks"].as_array().unwrap().iter().map(|task| &task["taskId"]).collect::<Vec<_>>(),
+        "nativeRuns": measured.execution["nativeRuns"], "results": measured.execution["results"],
+        "assessment": measured.execution["assessment"], "assessedAt": request.produced_at,
+        "measurements": measured.measurements,
+        "interpretation": "These observations describe only the selected filament-specification revision and exact fixture pair.",
+        "claimLimits": [
+            "The run establishes only the declared parser syntax responses and format stability for these fixtures.",
+            "Quoin retains ownership of evidence interpretation and sufficiency."
+        ],
+        "producers": [request.selection.producer.name], "adapters": ["native-rust"],
+        "evidenceOwner": "Quoin", "sufficiencyDecision": "not-made",
+    });
+    let seal = |dispositions: &[DispositionInput<'_>]| {
+        assemble_portfolio_report(
+            &core,
+            &measured.selection,
+            &references,
+            &procedure,
+            &procedure_proof,
+            "reviewer",
+            dispositions,
+        )
+    };
+    for result in measured.execution["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(3)
+    {
+        assert_eq!(result["execution"]["status"], "completed");
+    }
+    let incomplete = seal(&[]).expect("sealed automated core");
+    let disposition = json!({
+        "schemaVersion": "filament-verification.vp04-disposition/v1",
+        "dispositionId": "selected-disposition", "coreDigest": incomplete["coreDigest"],
+        "reviewer": "reviewer", "procedureRef": procedure,
+        "observedAt": "2026-09-09T20:00:00Z", "value": "accept",
+    });
+    let bytes = serde_json::to_vec(&disposition).expect("disposition bytes");
+    let reference = artifact_envelope(
+        "review-disposition",
+        "disposition:current",
+        "application/json",
+    );
+    let validated_reference = artifact_proof(&reference, &bytes);
+    let input = DispositionInput {
+        reference: &reference,
+        validated_reference: &validated_reference,
+        bytes: &bytes,
+    };
+    assert_eq!(
+        seal(&[input]).expect("bound disposition")["status"],
+        "final"
+    );
+    let detached_reference = artifact_envelope(
+        "review-disposition",
+        "disposition:other",
+        "application/json",
+    );
+    assert_eq!(
+        seal(&[DispositionInput {
+            reference: &detached_reference,
+            ..input
+        }])
+        .expect_err("same role with substituted reference")
+        .code(),
+        VerificationErrorCode::UnsupportedDisposition,
+    );
+    assert_eq!(
+        seal(&[DispositionInput {
+            bytes: b"substituted",
+            ..input
+        }])
+        .expect_err("same reference with substituted bytes")
+        .code(),
+        VerificationErrorCode::InvalidReportDigest,
+    );
 }
 
 #[trace("TC-034", "FR-019-AC-1", "FR-019-AC-2")]
@@ -279,7 +462,6 @@ fn tc_034_discriminates_every_exact_parser_protocol_field() {
         "/phase",
         "/code",
         "/source/identity",
-        "/source/revision",
         "/path",
         "/span/start/byte",
         "/span/start/line",
@@ -300,6 +482,23 @@ fn tc_034_discriminates_every_exact_parser_protocol_field() {
                 .expect_err("diagnostic drift")
                 .code(),
             VerificationErrorCode::MalformedMethodResponse
+        );
+    }
+    let mut changed = diagnostic.clone();
+    changed["source"]["digest"] = json!(format!("sha256:{}", "0".repeat(64)));
+    let mut old = diagnostic.clone();
+    old["source"].as_object_mut().unwrap().remove("digest");
+    old["source"]["revision"] = json!(portfolio.mutation.revision);
+    for response in [changed, old] {
+        let output = NativeProcessOutput {
+            stderr: response.to_string(),
+            ..valid_diagnostic.clone()
+        };
+        assert_eq!(
+            validate_diagnostic_response(&output, &diagnostic)
+                .expect_err("wrong mutation bytes or old source fields")
+                .code(),
+            VerificationErrorCode::MalformedMethodResponse,
         );
     }
 }
@@ -381,12 +580,21 @@ fn tc_034_records_unexpected_process_and_protocol_failures() {
         VerificationErrorCode::InvalidInput
     );
     let (mut detached_candidate, detached_references) = request(&candidate, "fixture:formatted");
-    detached_candidate.candidate_digest = format!("sha256:{}", "0".repeat(64));
+    detached_candidate.selection.producer.executable_digest =
+        ContentDigest::of_bytes(b"foreign executable");
     assert_eq!(
         execute_parser_portfolio(&executor, &detached_candidate, &detached_references)
             .expect_err("detached candidate bytes")
             .code(),
         VerificationErrorCode::IdentityMismatch
+    );
+    let (mut detached_revision, references) = request(&candidate, "fixture:formatted");
+    detached_revision.direct_context["executionScope"]["revision"] = json!("foreign-revision");
+    assert_eq!(
+        execute_parser_portfolio(&executor, &detached_revision, &references)
+            .expect_err("detached result revision")
+            .code(),
+        VerificationErrorCode::IdentityMismatch,
     );
 }
 

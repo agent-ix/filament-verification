@@ -6,7 +6,6 @@
 use std::time::Instant;
 
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::catalog::{adapt_quoin_catalog, by_technique_id};
 use crate::contracts::{
@@ -16,8 +15,8 @@ use crate::contracts::{
 use crate::evidence::assess_evidence;
 use crate::planner::{build_verification_plan, verification_task_id};
 use crate::shared_reference::{
-    ArtifactExpectation, ReferenceExpectation, ReferenceSupport, SharedReferenceReader,
-    ValidatedSharedReference,
+    ARTIFACT_VERSION, ArtifactExpectation, ArtifactRef, ENVELOPE_VERSION, ReferenceExpectation,
+    ReferenceSupport, SharedReferenceReader, ValidatedSharedReference,
 };
 use crate::value::{arrays_field, field, string_field};
 
@@ -25,6 +24,8 @@ const PROFILE: &str = "filament-verification/local-catalog-portfolio-v1";
 const PLAN_ID: &str = "PLAN-LOCAL-CATALOG-PORTFOLIO";
 const PRODUCER: &str = "filament-verification-local-portfolio";
 const ADAPTER: &str = "native-rust";
+const MANUAL_PROCEDURE: &str =
+    "A human owner decides whether the provisional boundary is accepted.";
 const SELECTIONS: [(&str, &str, &str); 3] = [
     ("LOCAL-CATALOG-PARITY", "unit-testing", "required"),
     (
@@ -64,7 +65,7 @@ where
 {
     let source_digest = validate_portfolio_inputs(source_revision, produced_at, catalog)?;
     let (properties, run_ref) = build_properties(source_revision, &source_digest)?;
-    let plan = build_portfolio_plan(source_revision, produced_at, &properties)?;
+    let plan = build_portfolio_plan(source_revision, produced_at, &properties, catalog)?;
     let parity = observe(|| check_catalog_parity(catalog, &adapter));
     let permutation = observe(|| check_permutation_invariance(catalog, &adapter));
     let results = build_results(
@@ -120,16 +121,17 @@ fn validate_portfolio_inputs(
 
 fn artifact_ref(kind: &str, identity: &str, revision: &str) -> Value {
     json!({
-        "wireVersion": "ix.shared-reference/2-draft",
+        "wireVersion": ENVELOPE_VERSION,
         "kind": "artifact",
         "value": {
-            "refVersion": "ix.artifact-ref/3-draft",
+            "refVersion": ARTIFACT_VERSION,
             "kind": kind,
             "authority": "github.com/agent-ix/filament-verification",
-            "identity": identity,
-            "revision": {"namespace": "filament-verification", "value": revision},
-            "digest": format!("sha256:{:x}", Sha256::digest(identity.as_bytes())),
+            "identity": format!("{identity}@{revision}"),
             "wire": {"identity": PROFILE, "version": "1"},
+            "language": null,
+            "semanticProfile": null,
+            "requiredFeatures": [],
         },
     })
 }
@@ -211,6 +213,7 @@ fn build_portfolio_plan(
     source_revision: &str,
     produced_at: &str,
     properties: &[Value],
+    catalog: &Value,
 ) -> Result<Value, VerificationError> {
     let policy = json!({
         "contractVersion": contract_version(), "kind": "SelectionPolicy", "policyId": "POLICY-LOCAL-CATALOG-PORTFOLIO", "version": "1",
@@ -219,7 +222,7 @@ fn build_portfolio_plan(
         "rules": [
             {"ruleId": "fixed-parity", "priority": "required", "explanation": "Compare every field with the pinned existing behavior."},
             {"ruleId": "permutation-invariance", "priority": "recommended", "explanation": "Compare related executions under input-order changes."},
-            {"ruleId": "human-boundary-review", "priority": "required", "explanation": "A human owner decides whether the provisional boundary is accepted."},
+            {"ruleId": "human-boundary-review", "priority": "required", "explanation": MANUAL_PROCEDURE},
         ],
     });
     let capabilities = vec![
@@ -241,29 +244,33 @@ fn build_portfolio_plan(
         "capabilities": capabilities, "selections": selections, "availablePrerequisites": [],
         "budget": {"wallClockSeconds": 10, "parallelism": 1},
     });
-    let references = validate_portfolio_planning_references(&request)?;
+    let references = validate_portfolio_planning_references(&request, catalog)?;
     build_verification_plan(&request, &references)
 }
 
 fn validate_portfolio_planning_references(
     request: &Value,
+    catalog: &Value,
 ) -> Result<Vec<ValidatedSharedReference>, VerificationError> {
     let mut envelopes = Vec::new();
     for property in arrays_field(request, "properties", "portfolio request")? {
         let input = field(property, "input", "portfolio property")?;
-        let fields: &[&str] = match string_field(input, "kind", "portfolio property input")? {
-            "state" => &["snapshotRef"],
-            "relational" => &[],
-            "manual" => &["reviewProcedureRef"],
+        match string_field(input, "kind", "portfolio property input")? {
+            "state" => envelopes.push((
+                field(input, "snapshotRef", "portfolio property input")?,
+                encode_local_artifact(catalog)?,
+            )),
+            "relational" => {}
+            "manual" => envelopes.push((
+                field(input, "reviewProcedureRef", "portfolio property input")?,
+                MANUAL_PROCEDURE.as_bytes().to_vec(),
+            )),
             _ => {
                 return Err(VerificationError::new(
                     VerificationErrorCode::InvalidInput,
                     "local portfolio contains an unsupported input kind",
                 ));
             }
-        };
-        for field_name in fields {
-            envelopes.push(field(input, field_name, "portfolio property input")?);
         }
     }
     validate_portfolio_artifact_envelopes(&envelopes)
@@ -275,19 +282,30 @@ fn validate_portfolio_result_references(
     let mut envelopes = Vec::new();
     for result in results {
         for contribution in arrays_field(result, "oracleContributions", "portfolio result")? {
-            envelopes.push(field(contribution, "oracleRef", "oracle contribution")?);
-            envelopes.push(field(
-                contribution,
-                "observationRef",
-                "oracle contribution",
-            )?);
+            envelopes.push((
+                field(contribution, "oracleRef", "oracle contribution")?,
+                include_bytes!("bounded_portfolio.rs").to_vec(),
+            ));
+            envelopes.push((
+                field(contribution, "observationRef", "oracle contribution")?,
+                encode_local_artifact(&json!({
+                    "execution": result["execution"], "logical": result["logical"],
+                    "adequacy": result["adequacy"]
+                }))?,
+            ));
         }
     }
     validate_portfolio_artifact_envelopes(&envelopes)
 }
 
+fn encode_local_artifact(value: &Value) -> Result<Vec<u8>, VerificationError> {
+    serde_json::to_vec(value).map_err(|error| {
+        VerificationError::new(VerificationErrorCode::InvalidJson, error.to_string())
+    })
+}
+
 fn validate_portfolio_artifact_envelopes(
-    envelopes: &[&Value],
+    envelopes: &[(&Value, Vec<u8>)],
 ) -> Result<Vec<ValidatedSharedReference>, VerificationError> {
     let mut support = ReferenceSupport::default();
     support
@@ -297,25 +315,16 @@ fn validate_portfolio_artifact_envelopes(
         .insert("1".to_owned());
     let mut reader = SharedReferenceReader::new(support);
     let mut validated = Vec::new();
-    for envelope in envelopes {
+    for (envelope, retained) in envelopes {
         let value = field(envelope, "value", "portfolio artifact envelope")?;
-        let identity = string_field(value, "identity", "portfolio artifact")?.to_owned();
-        let revision = field(value, "revision", "portfolio artifact")?;
-        let expectation = ArtifactExpectation {
-            ref_version: "ix.artifact-ref/3-draft".to_owned(),
-            kind: string_field(value, "kind", "portfolio artifact")?.to_owned(),
-            authority: "github.com/agent-ix/filament-verification".to_owned(),
-            identity: identity.clone(),
-            revision_namespace: "filament-verification".to_owned(),
-            revision_value: string_field(revision, "value", "portfolio revision")?.to_owned(),
-            digest: format!("sha256:{:x}", Sha256::digest(identity.as_bytes())),
-            wire_identity: PROFILE.to_owned(),
-            wire_version: "1".to_owned(),
-            bytes: Some(identity.into_bytes()),
-        };
-        let bytes = serde_json::to_vec(envelope).map_err(|error| {
-            VerificationError::new(VerificationErrorCode::InvalidJson, error.to_string())
+        let reference: ArtifactRef = serde_json::from_value(value.clone()).map_err(|error| {
+            VerificationError::new(VerificationErrorCode::InvalidWire, error.to_string())
         })?;
+        let expectation = ArtifactExpectation {
+            bytes: Some(retained.clone()),
+            reference,
+        };
+        let bytes = encode_local_artifact(envelope)?;
         validated.push(reader.read(&bytes, &ReferenceExpectation::Artifact(expectation))?);
     }
     Ok(validated)
@@ -576,7 +585,7 @@ fn result_base(
         "bindingRefs": field(property, "bindingRefs", "portfolio property")?,
         "dependencyClosure": field(property, "dependencyClosure", "portfolio property")?,
         "executionScope": field(property, "executionScope", "portfolio property")?,
-        "provenance": {"producer": PRODUCER, "producerVersion": "1", "adapter": ADAPTER, "adapterVersion": "1", "sourceRevision": revision, "executionMode": "native-local"}, "nativeArtifacts": [],
+        "provenance": {"producer": PRODUCER, "producerVersion": "1", "adapter": ADAPTER, "adapterVersion": "1"}, "nativeArtifacts": [],
     });
     let target = object_mut(&mut result)?;
     let Value::Object(extra) = dimensions else {

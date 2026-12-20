@@ -11,14 +11,14 @@ use serde_json::{Value, json};
 
 use crate::catalog::{adapt_quoin_advice, adapt_quoin_catalog};
 use crate::contracts::{
-    VerificationError, VerificationErrorCode, parse_bounded_json, validate_contract,
-    validate_schema_definition,
+    VerificationError, VerificationErrorCode, parse_bounded_json,
+    shared_reference::validate_shared_reference_v2, validate_contract, validate_schema_definition,
 };
 use crate::evidence::assess_evidence;
 use crate::planner::build_verification_plan;
 use crate::shared_reference::{
-    ArtifactExpectation, ReferenceExpectation, ReferenceSupport, SharedReferenceReader,
-    ValidatedSharedReference,
+    ARTIFACT_VERSION, ArtifactExpectation, ArtifactRef, ENVELOPE_VERSION, ReferenceExpectation,
+    ReferenceSupport, SharedReferenceReader, ValidatedSharedReference,
 };
 use crate::value::{arrays_field, field, string_field};
 
@@ -29,6 +29,8 @@ pub struct FixtureSummary {
     pub name: String,
     /// Public contract instances validated while handling the fixture.
     pub contracts: usize,
+    /// Authoritative source to regenerate a refused historical record.
+    pub regenerate_from: Option<&'static str>,
 }
 
 /// Reads a JSON file through the bounded public ingestion path.
@@ -64,11 +66,26 @@ pub fn validate_all_fixtures(directory: &Path) -> Result<Vec<FixtureSummary>, Ve
     let mut summaries = Vec::with_capacity(names.len());
     for name in names {
         let value = read_bounded_json(&directory.join(&name))?;
-        let contracts = match name.as_str() {
-            "portfolio.json" => validate_portfolio(&value)?,
-            "quoin-advice-export.json" => validate_advice(&value)?,
-            "quoin-catalog-export.json" => validate_catalog(&value)?,
-            "results.json" => validate_results(&value)?,
+        let (contracts, regenerate_from) = match name.as_str() {
+            "portfolio.json" => validate_fixture_record(
+                &value,
+                "PortfolioFixture",
+                validate_portfolio,
+                "Verification's current planner with the original policy and portfolio inputs",
+            )?,
+            "quoin-advice-export.json" => (validate_advice(&value)?, None),
+            "quoin-catalog-export.json" => validate_fixture_record(
+                &value,
+                "QuoinCatalogFixture",
+                validate_catalog,
+                "the Quoin catalog owner using the original catalog and provenance",
+            )?,
+            "results.json" => validate_fixture_record(
+                &value,
+                "ResultsFixture",
+                validate_results,
+                "Verification's current producer with the original run inputs",
+            )?,
             _ => {
                 return Err(VerificationError::new(
                     VerificationErrorCode::UnhandledFixture,
@@ -77,9 +94,107 @@ pub fn validate_all_fixtures(directory: &Path) -> Result<Vec<FixtureSummary>, Ve
                 .with_context("fixture", name));
             }
         };
-        summaries.push(FixtureSummary { name, contracts });
+        summaries.push(FixtureSummary {
+            name,
+            contracts,
+            regenerate_from,
+        });
     }
     Ok(summaries)
+}
+
+fn validate_fixture_record(
+    value: &Value,
+    definition: &str,
+    validate_current: fn(&Value) -> Result<usize, VerificationError>,
+    regenerate_from: &'static str,
+) -> Result<(usize, Option<&'static str>), VerificationError> {
+    match validate_schema_definition(definition, value) {
+        Ok(()) => Ok((validate_current(value)?, None)),
+        Err(error) if error.code() == VerificationErrorCode::SchemaViolation => {
+            let mut diagnostic = value.clone();
+            if !mask_historical_shape(&mut diagnostic)? {
+                return Err(error);
+            }
+            validate_schema_definition(definition, &diagnostic)?;
+            Ok((0, Some(regenerate_from)))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+// Probe for unrelated schema errors after the current validator has already
+// refused the archived record. The diagnostic value is never accepted or returned.
+fn mask_historical_shape(value: &mut Value) -> Result<bool, VerificationError> {
+    if value["wireVersion"] == ENVELOPE_VERSION
+        && value["kind"] == "artifact"
+        && let Some(artifact) = value.get("value").and_then(Value::as_object)
+        && artifact.len() == 7
+        && artifact.get("refVersion").and_then(Value::as_str) == Some(ARTIFACT_VERSION)
+        && artifact.get("revision").is_some_and(Value::is_object)
+        && artifact.get("digest").is_some_and(Value::is_string)
+    {
+        let failure = validate_shared_reference_v2(value).err().ok_or_else(|| {
+            VerificationError::new(
+                VerificationErrorCode::SchemaViolation,
+                "expected historical shared-reference refusal",
+            )
+        })?;
+        if failure.code() != VerificationErrorCode::InvalidWire {
+            return Err(failure);
+        }
+        let artifact = value["value"]
+            .as_object_mut()
+            .expect("checked artifact object");
+        artifact.remove("revision");
+        artifact.remove("digest");
+        artifact.insert("language".into(), Value::Null);
+        artifact.insert("semanticProfile".into(), Value::Null);
+        artifact.insert("requiredFeatures".into(), json!([]));
+        return Ok(true);
+    }
+    let mut masked = false;
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                masked |= mask_historical_shape(item)?;
+            }
+        }
+        Value::Object(fields) => {
+            for item in fields.values_mut() {
+                masked |= mask_historical_shape(item)?;
+            }
+        }
+        _ => {}
+    }
+    if masked && value["kind"] == "TechniqueResult" {
+        mask_historical_result_metadata(value);
+    }
+    Ok(masked)
+}
+
+fn mask_historical_result_metadata(result: &mut Value) {
+    if let Some(provenance) = result["provenance"].as_object_mut()
+        && provenance.get("executionMode").and_then(Value::as_str) == Some("fixture-replay")
+        && provenance
+            .get("sourceRevision")
+            .and_then(Value::as_str)
+            .is_some_and(|revision| !revision.is_empty())
+    {
+        provenance.remove("sourceRevision");
+        provenance.remove("executionMode");
+    }
+    if let Some(artifacts) = result["nativeArtifacts"].as_array_mut() {
+        for artifact in artifacts.iter_mut().filter_map(Value::as_object_mut) {
+            if artifact
+                .get("digest")
+                .and_then(Value::as_str)
+                .is_some_and(|digest| !digest.is_empty())
+            {
+                artifact.remove("digest");
+            }
+        }
+    }
 }
 
 /// Renders the retained evidence packet from its source fixtures.
@@ -177,28 +292,17 @@ fn validate_fixture_envelopes(
     let mut expectations = Vec::with_capacity(envelopes.len());
     for envelope in envelopes {
         let value = field(envelope, "value", "shared artifact envelope")?;
-        let wire = field(value, "wire", "shared artifact value")?;
-        let wire_identity = string_field(wire, "identity", "artifact wire")?.to_owned();
-        let wire_version = string_field(wire, "version", "artifact wire")?.to_owned();
+        let reference: ArtifactRef = serde_json::from_value(value.clone()).map_err(|error| {
+            VerificationError::new(VerificationErrorCode::InvalidWire, error.to_string())
+        })?;
         support
             .wire_versions
-            .entry(wire_identity.clone())
+            .entry(reference.wire.identity.clone())
             .or_default()
-            .insert(wire_version.clone());
-        let revision = field(value, "revision", "shared artifact value")?;
-        let identity = string_field(value, "identity", "shared artifact value")?.to_owned();
+            .insert(reference.wire.version.clone());
         expectations.push(ArtifactExpectation {
-            ref_version: string_field(value, "refVersion", "shared artifact value")?.to_owned(),
-            kind: string_field(value, "kind", "shared artifact value")?.to_owned(),
-            authority: string_field(value, "authority", "shared artifact value")?.to_owned(),
-            identity: identity.clone(),
-            revision_namespace: string_field(revision, "namespace", "artifact revision")?
-                .to_owned(),
-            revision_value: string_field(revision, "value", "artifact revision")?.to_owned(),
-            digest: string_field(value, "digest", "shared artifact value")?.to_owned(),
-            wire_identity,
-            wire_version,
-            bytes: Some(identity.into_bytes()),
+            bytes: Some(reference.identity.as_bytes().to_vec()),
+            reference,
         });
     }
     let mut reader = SharedReferenceReader::new(support);

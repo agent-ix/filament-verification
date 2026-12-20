@@ -39,7 +39,6 @@ use filament_verification::shared_reference::{
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 const FIXTURE_REVISION: &str = "qualification-oracle-fixture-r1";
@@ -73,11 +72,7 @@ struct Scenario {
     response: Value,
 }
 
-fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
-}
-
-fn artifact_with_revision(kind: &str, identity: &str, revision: &str, bytes: &[u8]) -> Value {
+fn artifact(kind: &str, identity: &str, _bytes: &[u8]) -> Value {
     json!({
         "wireVersion": "ix.shared-reference/2-draft",
         "kind": "artifact",
@@ -86,18 +81,15 @@ fn artifact_with_revision(kind: &str, identity: &str, revision: &str, bytes: &[u
             "kind": kind,
             "authority": "qualification.agent-ix.local",
             "identity": identity,
-            "revision": {"namespace": "qualification-oracle", "value": revision},
-            "digest": digest(bytes),
+            "language": null,
+            "semanticProfile": null,
+            "requiredFeatures": [],
             "wire": {
                 "identity": "filament-verification.qualification-oracle-fixture/v1",
                 "version": "1"
             }
         }
     })
-}
-
-fn artifact(kind: &str, identity: &str, bytes: &[u8]) -> Value {
-    artifact_with_revision(kind, identity, "r1", bytes)
 }
 
 fn reference(kind: &str, identity: &str) -> Value {
@@ -149,27 +141,8 @@ fn proofs(value: &Value, retained: &BTreeMap<String, Vec<u8>>) -> Vec<ValidatedS
                 .read(
                     &serde_json::to_vec(envelope).expect("reference JSON"),
                     &ReferenceExpectation::Artifact(ArtifactExpectation {
-                        ref_version: value["refVersion"].as_str().expect("refVersion").into(),
-                        kind: value["kind"].as_str().expect("kind").into(),
-                        authority: value["authority"].as_str().expect("authority").into(),
-                        identity: identity.into(),
-                        revision_namespace: value["revision"]["namespace"]
-                            .as_str()
-                            .expect("revision namespace")
-                            .into(),
-                        revision_value: value["revision"]["value"]
-                            .as_str()
-                            .expect("revision value")
-                            .into(),
-                        digest: value["digest"].as_str().expect("digest").into(),
-                        wire_identity: value["wire"]["identity"]
-                            .as_str()
-                            .expect("wire identity")
-                            .into(),
-                        wire_version: value["wire"]["version"]
-                            .as_str()
-                            .expect("wire version")
-                            .into(),
+                        reference: serde_json::from_value(value.clone())
+                            .expect("current artifact reference"),
                         bytes: Some(bytes),
                     }),
                 )
@@ -517,12 +490,12 @@ fn binding(executable_bytes: &[u8], request_bytes: &[u8]) -> Value {
     json!({
         "bindingId": "binding-ea", "guaranteeId": "syntax-outcome",
         "oracleRef": reference("oracle", "oracle:ea"),
-        "executableRef": artifact_with_revision(
-            "executable-projection", "executable:oracle", FIXTURE_REVISION, executable_bytes
+        "executableRef": artifact(
+            "executable-projection", "executable:oracle", executable_bytes
         ),
         "comparisonProcedureRef": reference("review-procedure", "comparison:ea"),
-        "comparisonExecutableRef": artifact_with_revision(
-            "executable-projection", "executable:comparison", FIXTURE_REVISION, executable_bytes
+        "comparisonExecutableRef": artifact(
+            "executable-projection", "executable:comparison", executable_bytes
         ),
         "inputProjection": {"mode": "ordered-batch", "entryIds": ["malformed", "valid"]},
         "expectedRelation": {
@@ -580,7 +553,8 @@ impl Scenario {
             }
         };
         let request = request(root.path(), operation, mode, &response);
-        let request_bytes = jcs_canonicalize(&request).expect("canonical request");
+        let request_bytes = serde_json_canonicalizer::to_vec(&request)
+            .expect("Engineering Assurance canonical request bytes");
         let executable_bytes = fs::read(fixture_executable()).expect("fixture bytes");
         let manifest_source = manifest_value(&profile, &corpus, &executable_bytes, &request_bytes);
         retained.extend([
@@ -852,7 +826,7 @@ fn tc_041_binds_only_the_exact_disagreement_procedure_without_a_disposition() {
 }
 
 #[test]
-#[trace("TC-041", "FR-024-AC-3", "FR-024-AC-4")]
+#[trace("TC-041", "FR-024-AC-3", "FR-024-AC-4", "FR-024-AC-5")]
 fn tc_041_tc_126_refuse_request_identity_drift() {
     let executor = ProducerExecutor::new(1).expect("one execution slot");
     let exact = Scenario::new(Operation::Oracle, ProducerMode::Completed, "agreed");
@@ -879,6 +853,19 @@ fn tc_041_tc_126_refuse_request_identity_drift() {
     assert_eq!(
         error.code(),
         VerificationErrorCode::InvalidQualificationOracleBinding
+    );
+
+    let mut foreign_revision = exact.request.clone();
+    foreign_revision.producer.source_revision = "fixture:foreign-source".into();
+    let evidence = QualificationExecutionEvidence {
+        request: &foreign_revision,
+        ..evidence
+    };
+    assert_eq!(
+        record_qualification_oracle_execution(&evidence, &changed_result)
+            .expect_err("source revision differs from the frozen invocation")
+            .code(),
+        VerificationErrorCode::InvalidQualificationOracleBinding,
     );
 }
 

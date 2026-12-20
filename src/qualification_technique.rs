@@ -16,7 +16,9 @@ use crate::contracts::{
 use crate::qualification_corpus::FrozenQualificationCorpus;
 use crate::qualification_oracle::FrozenQualificationOracleManifest;
 use crate::qualification_profile::FrozenQualificationProfile;
-use crate::shared_reference::ValidatedSharedReference;
+use crate::shared_reference::{
+    ValidatedSharedReference, reference_key, validate_proof_consistency,
+};
 
 /// One owned evidence obligation for which no accepted technique configuration exists.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -152,6 +154,7 @@ pub fn qualify_technique_manifest(
             "validated_references",
         ));
     }
+    validate_proof_consistency(validated_references)?;
     let proofs = validated_references
         .iter()
         .filter_map(ValidatedSharedReference::reference_key)
@@ -242,6 +245,7 @@ pub fn plan_qualification_case(
         ));
     }
 
+    validate_proof_consistency(validated_references)?;
     let proofs = validated_references
         .iter()
         .filter_map(ValidatedSharedReference::reference_key)
@@ -251,14 +255,13 @@ pub fn plan_qualification_case(
     for reference in prior_observation_refs {
         validate_bound_reference(reference, "priorObservationRefs", "observation", &proofs)
             .map_err(|error| invalid_case("prior observation is not exact", &error.to_string()))?;
-        let key = jcs_canonicalize(reference)?;
-        if !prior_keys.insert(key.clone()) {
+        if !prior_keys.insert(reference_key(reference)?) {
             return Err(invalid_case(
                 "case repeats a prior observation reference",
                 configuration_id,
             ));
         }
-        prior.push((key, reference.clone()));
+        prior.push((jcs_canonicalize(reference)?, reference.clone()));
     }
     prior.sort_by(|(left, _), (right, _)| left.cmp(right));
 
@@ -898,7 +901,7 @@ fn validate_bound_reference(
     expected_role: &str,
     validated_references: &BTreeMap<&[u8], &str>,
 ) -> Result<(), VerificationError> {
-    let canonical = jcs_canonicalize(reference)?;
+    let canonical = reference_key(reference)?;
     let Some(actual_role) = validated_references.get(canonical.as_slice()) else {
         return Err(invalid_manifest(
             "technique reference was not accepted by the strict reader",

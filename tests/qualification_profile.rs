@@ -14,7 +14,6 @@ use filament_verification::shared_reference::{
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 fn artifact(kind: &str, identity: &str) -> Value {
     json!({
@@ -25,11 +24,9 @@ fn artifact(kind: &str, identity: &str) -> Value {
             "kind": kind,
             "authority": "qualification.agent-ix.local",
             "identity": identity,
-            "revision": {
-                "namespace": "fsl-production-profile",
-                "value": "accepted-r1"
-            },
-            "digest": format!("sha256:{:x}", Sha256::digest(identity.as_bytes())),
+            "language": null,
+            "semanticProfile": null,
+            "requiredFeatures": [],
             "wire": {
                 "identity": "filament-verification.qualification-profile/v1",
                 "version": "1"
@@ -55,27 +52,8 @@ fn validated_references(profile: &Value) -> Vec<ValidatedSharedReference> {
             let value = &envelope["value"];
             let identity = value["identity"].as_str().expect("artifact identity");
             let expectation = ArtifactExpectation {
-                ref_version: value["refVersion"].as_str().expect("refVersion").into(),
-                kind: value["kind"].as_str().expect("kind").into(),
-                authority: value["authority"].as_str().expect("authority").into(),
-                identity: identity.into(),
-                revision_namespace: value["revision"]["namespace"]
-                    .as_str()
-                    .expect("namespace")
-                    .into(),
-                revision_value: value["revision"]["value"]
-                    .as_str()
-                    .expect("revision")
-                    .into(),
-                digest: value["digest"].as_str().expect("digest").into(),
-                wire_identity: value["wire"]["identity"]
-                    .as_str()
-                    .expect("wire identity")
-                    .into(),
-                wire_version: value["wire"]["version"]
-                    .as_str()
-                    .expect("wire version")
-                    .into(),
+                reference: serde_json::from_value(value.clone())
+                    .expect("current artifact reference"),
                 bytes: Some(identity.as_bytes().to_vec()),
             };
             reader
@@ -514,7 +492,10 @@ fn tc_039_does_not_infer_a_guarantee_from_commands_or_techniques() {
     command_only["semanticGuarantees"] = json!([]);
     command_only["evidenceRequirements"] = json!([]);
     assert_ne!(
-        command_only["commands"].as_array().expect("commands").as_slice(),
+        command_only["commands"]
+            .as_array()
+            .expect("commands")
+            .as_slice(),
         &[] as &[Value]
     );
     assert!(
@@ -620,7 +601,7 @@ fn tc_039_returns_sorted_owned_blockers_without_a_local_substitute() {
 
     let mut changed_after_read = profile();
     let prior_proofs = validated_references(&changed_after_read);
-    changed_after_read["candidateRef"]["value"]["revision"]["value"] = json!("accepted-r2");
+    changed_after_read["candidateRef"]["value"]["identity"] = json!("accepted-r2");
     assert!(validate_qualification_profile(&changed_after_read, &prior_proofs).is_err());
 }
 
@@ -633,17 +614,17 @@ fn tc_039_changes_identity_for_every_bound_claim_dimension() {
         ("profile revision", "/profileRevision", json!("2")),
         (
             "candidate",
-            "/candidateRef/value/revision/value",
+            "/candidateRef/value/identity",
             json!("accepted-r2"),
         ),
         (
             "dependency closure",
-            "/dependencyClosureRef/value/revision/value",
+            "/dependencyClosureRef/value/identity",
             json!("accepted-r2"),
         ),
         (
             "caller",
-            "/productionCallerRef/value/revision/value",
+            "/productionCallerRef/value/identity",
             json!("accepted-r2"),
         ),
         ("command", "/commands/0/arguments/0", json!("format")),
@@ -664,7 +645,7 @@ fn tc_039_changes_identity_for_every_bound_claim_dimension() {
         ),
         (
             "environment",
-            "/environmentRef/value/revision/value",
+            "/environmentRef/value/identity",
             json!("accepted-r2"),
         ),
         ("budget", "/resourceBudgets/0/maximumParallelism", json!(2)),
@@ -680,7 +661,7 @@ fn tc_039_changes_identity_for_every_bound_claim_dimension() {
         ),
         (
             "interface",
-            "/interfaces/2/interfaceRef/value/revision/value",
+            "/interfaces/2/interfaceRef/value/identity",
             json!("accepted-r2"),
         ),
     ];

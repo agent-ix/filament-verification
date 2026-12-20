@@ -10,10 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use crate::contracts::{
-    VerificationError, VerificationErrorCode, jcs_canonicalize, jcs_sha256,
-    validate_schema_definition, wire,
+    VerificationError, VerificationErrorCode, jcs_sha256, validate_schema_definition, wire,
 };
-use crate::shared_reference::ValidatedSharedReference;
+use crate::shared_reference::{
+    ValidatedSharedReference, reference_key, validate_proof_consistency,
+};
 
 /// An immutable, schema-derived qualification profile and its RFC 8785 identity.
 #[derive(Clone, Debug)]
@@ -155,6 +156,7 @@ fn ensure_strict_references(
     profile: &Value,
     validated_references: &[ValidatedSharedReference],
 ) -> Result<(), VerificationError> {
+    validate_proof_consistency(validated_references)?;
     let reference_index = validated_references
         .iter()
         .filter_map(ValidatedSharedReference::reference_key)
@@ -300,7 +302,7 @@ fn validate_bound_reference(
     expected_role: &str,
     validated_references: &BTreeMap<&[u8], &str>,
 ) -> Result<(), VerificationError> {
-    let canonical = jcs_canonicalize(reference)?;
+    let canonical = reference_key(reference)?;
     let Some(actual_role) = validated_references.get(canonical.as_slice()) else {
         return Err(VerificationError::new(
             VerificationErrorCode::IdentityMismatch,

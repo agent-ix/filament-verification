@@ -21,13 +21,8 @@ use filament_verification::shared_reference::{
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
-fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
-}
-
-fn artifact(kind: &str, identity: &str, bytes: &[u8]) -> Value {
+fn artifact(kind: &str, identity: &str, _bytes: &[u8]) -> Value {
     json!({
         "wireVersion": "ix.shared-reference/2-draft",
         "kind": "artifact",
@@ -36,8 +31,9 @@ fn artifact(kind: &str, identity: &str, bytes: &[u8]) -> Value {
             "kind": kind,
             "authority": "qualification.agent-ix.local",
             "identity": identity,
-            "revision": {"namespace": "qualification-oracle", "value": "r1"},
-            "digest": digest(bytes),
+            "language": null,
+            "semanticProfile": null,
+            "requiredFeatures": [],
             "wire": {
                 "identity": "filament-verification.qualification-oracle-fixture/v1",
                 "version": "1"
@@ -200,27 +196,8 @@ fn proofs(value: &Value, retained: &BTreeMap<String, Vec<u8>>) -> Vec<ValidatedS
                 .read(
                     &serde_json::to_vec(envelope).expect("reference JSON"),
                     &ReferenceExpectation::Artifact(ArtifactExpectation {
-                        ref_version: value["refVersion"].as_str().expect("refVersion").into(),
-                        kind: value["kind"].as_str().expect("kind").into(),
-                        authority: value["authority"].as_str().expect("authority").into(),
-                        identity: identity.into(),
-                        revision_namespace: value["revision"]["namespace"]
-                            .as_str()
-                            .expect("namespace")
-                            .into(),
-                        revision_value: value["revision"]["value"]
-                            .as_str()
-                            .expect("revision")
-                            .into(),
-                        digest: value["digest"].as_str().expect("digest").into(),
-                        wire_identity: value["wire"]["identity"]
-                            .as_str()
-                            .expect("wire identity")
-                            .into(),
-                        wire_version: value["wire"]["version"]
-                            .as_str()
-                            .expect("wire version")
-                            .into(),
+                        reference: serde_json::from_value(value.clone())
+                            .expect("current artifact reference"),
                         bytes: Some(bytes),
                     }),
                 )

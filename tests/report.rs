@@ -3,79 +3,36 @@
 
 //! VP04 report-core and external-disposition acceptance tests.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use filament_verification::contracts::{VerificationErrorCode, wire};
+use engineering_assurance::producer_execution::{ContentDigest, ProducerDescriptor};
+use filament_verification::contracts::{E02_SCHEMA_BYTES, VerificationErrorCode, wire};
 use filament_verification::evidence::assess_evidence;
 use filament_verification::fixtures::validate_fixture_result_references;
 use filament_verification::measurement::{measurement_observation, record_measurement_series};
+use filament_verification::parser_portfolio::ParserPortfolioSelection;
 use filament_verification::report::{
     DispositionInput, assemble_portfolio_report as assemble_report,
 };
-use filament_verification::shared_reference::{
-    ArtifactExpectation, ReferenceExpectation, ReferenceSupport, SharedReferenceReader,
-    ValidatedSharedReference,
-};
+use filament_verification::shared_reference::ValidatedSharedReference;
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+#[path = "support/current_reference.rs"]
+mod current_reference;
+#[path = "support/reference_proofs.rs"]
+mod reference_proofs;
+use current_reference::current_specimen;
+use reference_proofs::{artifact_envelope, artifact_proof as validate_reference};
 
 const REVIEWER: &str = "agent-ix-verification-owner";
 
 fn retained() -> Value {
-    serde_json::from_str(include_str!("../evidence/local-catalog-portfolio.json"))
-        .expect("retained portfolio")
+    current_specimen(
+        serde_json::from_str(include_str!("../evidence/local-catalog-portfolio.json"))
+            .expect("retained portfolio template"),
+    )
 }
 
-fn artifact_reference(kind: &str, identity: &str, wire: &str, bytes: &[u8]) -> Value {
-    json!({
-        "wireVersion": "ix.shared-reference/2-draft",
-        "kind": "artifact",
-        "value": {
-            "refVersion": "ix.artifact-ref/3-draft",
-            "kind": kind,
-            "authority": "github.com/agent-ix/filament-verification",
-            "identity": identity,
-            "revision": {"namespace": "vp04-test", "value": "1"},
-            "digest": format!("sha256:{:x}", Sha256::digest(bytes)),
-            "wire": {"identity": wire, "version": "1"}
-        }
-    })
-}
-
-fn validate_reference(reference: &Value, bytes: &[u8]) -> ValidatedSharedReference {
-    let value = &reference["value"];
-    let expectation = ArtifactExpectation {
-        ref_version: value["refVersion"].as_str().expect("refVersion").into(),
-        kind: value["kind"].as_str().expect("kind").into(),
-        authority: value["authority"].as_str().expect("authority").into(),
-        identity: value["identity"].as_str().expect("identity").into(),
-        revision_namespace: value["revision"]["namespace"]
-            .as_str()
-            .expect("namespace")
-            .into(),
-        revision_value: value["revision"]["value"]
-            .as_str()
-            .expect("revision")
-            .into(),
-        digest: value["digest"].as_str().expect("digest").into(),
-        wire_identity: value["wire"]["identity"].as_str().expect("wire").into(),
-        wire_version: value["wire"]["version"].as_str().expect("version").into(),
-        bytes: Some(bytes.to_vec()),
-    };
-    let support = ReferenceSupport {
-        wire_versions: BTreeMap::from([(
-            expectation.wire_identity.clone(),
-            BTreeSet::from([expectation.wire_version.clone()]),
-        )]),
-        ..ReferenceSupport::default()
-    };
-    SharedReferenceReader::new(support)
-        .read(
-            &serde_json::to_vec(reference).expect("reference JSON"),
-            &ReferenceExpectation::Artifact(expectation),
-        )
-        .expect("strict reference")
+fn artifact_reference(kind: &str, identity: &str, wire: &str, _bytes: &[u8]) -> Value {
+    artifact_envelope(kind, identity, wire)
 }
 
 fn replace_review_procedure(value: &mut Value, procedure: &Value) {
@@ -164,21 +121,22 @@ fn core(procedure: &Value) -> Value {
         "application/toml",
         b"dependency closure",
     );
-    let closure_digest = closure_ref["value"]["digest"].clone();
+    let closure_identity = closure_ref["value"]["identity"].clone();
     for property in retained["plan"]["inventory"]
         .as_array_mut()
         .expect("inventory")
     {
         property["subjectRefs"] = json!([subject_ref, mutation_ref]);
-        property["dependencyClosure"] = closure_digest.clone();
-        property["executionScope"]["revision"] = json!("1");
+        property["dependencyClosure"] = closure_identity.clone();
+        property["executionScope"]["revision"] = json!("candidate-r1");
+        property["resultBinding"]["producer"] = json!("filament-verification-local-portfolio");
         property["resultBinding"]["producerVersion"] = json!("1");
     }
     for result in retained["results"].as_array_mut().expect("results") {
         result["subjectRefs"] = json!([subject_ref, mutation_ref]);
-        result["dependencyClosure"] = closure_digest.clone();
-        result["executionScope"]["revision"] = json!("1");
-        result["provenance"]["sourceRevision"] = json!("1");
+        result["dependencyClosure"] = closure_identity.clone();
+        result["executionScope"]["revision"] = json!("candidate-r1");
+        result["provenance"]["producer"] = json!("filament-verification-local-portfolio");
         result["provenance"]["producerVersion"] = json!("1");
     }
     let results = retained["results"].as_array().expect("results");
@@ -195,10 +153,10 @@ fn core(procedure: &Value) -> Value {
         "text/plain",
         b"environment",
     );
-    let candidate_identity = candidate_ref["value"]["digest"]
+    let candidate_identity = candidate_ref["value"]["identity"]
         .as_str()
         .expect("candidate digest");
-    let environment_identity = environment_ref["value"]["digest"]
+    let environment_identity = environment_ref["value"]["identity"]
         .as_str()
         .expect("environment digest");
     json!({
@@ -217,7 +175,7 @@ fn core(procedure: &Value) -> Value {
         "assessment": assessment,
         "assessedAt": retained["producedAt"],
         "measurements": measurements(candidate_identity, environment_identity),
-        "interpretation": "These observations describe only the selected fsl revision and exact fixture pair.",
+        "interpretation": "These observations describe only the selected filament-specification revision and exact fixture pair.",
         "claimLimits": [
             "The run establishes only the declared parser syntax responses and format stability for these fixtures.",
             "Quoin retains ownership of evidence interpretation and sufficiency."
@@ -237,18 +195,43 @@ fn assemble_portfolio_report(
     dispositions: &[DispositionInput<'_>],
 ) -> Result<Value, filament_verification::contracts::VerificationError> {
     let packet = json!({"results": core["results"]});
-    let mut references = validate_fixture_result_references(&packet)?;
-    for (field, bytes) in [
-        ("candidateRef", b"candidate".as_slice()),
-        ("subjectRef", b"valid source".as_slice()),
-        ("mutationRef", b"mutation source".as_slice()),
-        ("dependencyClosureRef", b"dependency closure".as_slice()),
-        ("environmentRef", b"environment".as_slice()),
-    ] {
-        references.push(validate_reference(&core[field], bytes));
-    }
+    let references = validate_fixture_result_references(&packet)?;
+    let selection = ParserPortfolioSelection {
+        producer: ProducerDescriptor {
+            name: "filament-verification-local-portfolio".into(),
+            version: "1".into(),
+            source_revision: "candidate-r1".into(),
+            executable: "/test/parser".into(),
+            executable_digest: ContentDigest::of_bytes(b"candidate"),
+        },
+        candidate: validate_reference(
+            &artifact_envelope(
+                "executable-projection",
+                "candidate:vp04",
+                "application/octet-stream",
+            ),
+            b"candidate",
+        ),
+        subject: validate_reference(
+            &artifact_envelope("source", "source:valid", "text/plain"),
+            b"valid source",
+        ),
+        mutation: validate_reference(
+            &artifact_envelope("source", "source:mutation", "text/plain"),
+            b"mutation source",
+        ),
+        closure: validate_reference(
+            &artifact_envelope("dependency-closure", "closure:vp04", "application/toml"),
+            b"dependency closure",
+        ),
+        environment: validate_reference(
+            &artifact_envelope("environment", "environment:vp04", "text/plain"),
+            b"environment",
+        ),
+    };
     assemble_report(
         core,
+        &selection,
         &references,
         procedure,
         validated_procedure,
@@ -304,8 +287,7 @@ fn tc_037_seals_schema_derived_core_and_binds_each_human_value() {
             .expect("incomplete report");
     assert_eq!(incomplete["status"], "incomplete");
     assert!(incomplete["disposition"].is_null());
-    let schema: Value =
-        serde_json::from_str(include_str!("../contracts/e02-draft-2.schema.json")).expect("schema");
+    let schema: Value = serde_json::from_slice(E02_SCHEMA_BYTES).expect("schema");
     assert_eq!(schema["oneOf"].as_array().expect("public root").len(), 5);
     assert!(schema["$defs"].get("Vp04PortfolioReport").is_some());
     let _: wire::Vp04PortfolioReport =
@@ -467,6 +449,24 @@ fn tc_037_refuses_wrong_role_and_payload_digest_drift() {
         VerificationErrorCode::UnsupportedDisposition
     );
     let changed_bytes = disposition_bytes(digest, &procedure, REVIEWER, "reject");
+    let detached = artifact_reference(
+        "review-disposition",
+        "disposition:detached",
+        "application/json",
+        &exact_bytes,
+    );
+    assert_eq!(
+        assemble_portfolio_report(
+            &core,
+            &procedure,
+            &validated_procedure,
+            REVIEWER,
+            &[disposition_case(&exact_bytes, &detached, &exact_validated)],
+        )
+        .expect_err("foreign same-role reference")
+        .code(),
+        VerificationErrorCode::UnsupportedDisposition
+    );
     assert_eq!(
         assemble_portfolio_report(
             &core,
@@ -650,7 +650,6 @@ fn tc_037_refuses_reproduction_identity_drift_inside_the_core() {
         "/plan/inventory/0/resultBinding/producerVersion",
         "/results/0/dependencyClosure",
         "/results/0/executionScope/revision",
-        "/results/0/provenance/sourceRevision",
         "/results/0/provenance/producerVersion",
         "/results/0/subjectRefs/0/value/identity",
     ] {
