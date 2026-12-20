@@ -348,14 +348,14 @@ dependencies = [
 [[package]]
 name = "filament-contract-model"
 version = "0.1.3"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=b7f04928f036e761c117fe9676dbeae815de91e9#b7f04928f036e761c117fe9676dbeae815de91e9"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=c622fb3284a7fec550b69e04615c1d5a1b2b8a36#c622fb3284a7fec550b69e04615c1d5a1b2b8a36"
 dependencies = [
  "filament-canonical",
  "filament-exact",
  "filament-semantic-value",
  "filament-verification-contracts",
  "filament-walk",
- "ix-trace-rs 0.1.3",
+ "ix-trace-rs",
  "jsonschema 0.17.1",
  "num-bigint",
  "num-integer",
@@ -374,11 +374,11 @@ dependencies = [
 [[package]]
 name = "filament-exact"
 version = "0.3.1"
-source = "git+https://github.com/agent-ix/filament-exact?branch=track%2Fbounded-exec#0fef5a685071862f0f8a820db3f03d7f386fce32"
+source = "git+https://github.com/agent-ix/filament-exact?branch=track%2Fbounded-exec#4644a3cb2d104e3249d31efddb55c198aaa31841"
 dependencies = [
  "allocator-api2",
  "arrayvec",
- "ix-trace-rs 0.1.3",
+ "ix-trace-rs",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -396,11 +396,11 @@ dependencies = [
 [[package]]
 name = "filament-semantic-value"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-semantic-value?branch=track%2Fbounded-exec#238903fb96fde0e64910c650ab2b438ac6d211f4"
+source = "git+https://github.com/agent-ix/filament-semantic-value?branch=track%2Fbounded-exec#3db2578d212d5f82604e75176dc9a8bd0e628705"
 dependencies = [
  "filament-canonical",
  "filament-exact",
- "ix-trace-rs 0.1.3",
+ "ix-trace-rs",
  "thiserror",
  "triomphe",
  "trybox",
@@ -411,7 +411,7 @@ name = "filament-specification-qualification"
 version = "0.2.1"
 source = "git+https://github.com/agent-ix/filament-specification?tag=v0.2.1#e4077f7ef6e6be9a0a699b48b6ad5c41a78c61e0"
 dependencies = [
- "ix-trace-rs 0.1.3",
+ "ix-trace-rs",
  "serde_json",
 ]
 
@@ -424,7 +424,7 @@ dependencies = [
  "filament-contract-model",
  "filament-specification-qualification",
  "filament-verification-contracts",
- "ix-trace-rs 0.1.3",
+ "ix-trace-rs",
  "proptest",
  "quire-analyze-method-contract",
  "rustix",
@@ -444,7 +444,7 @@ dependencies = [
  "filament-canonical",
  "filament-specification-qualification",
  "heck",
- "ix-trace-rs 0.1.3",
+ "ix-trace-rs",
  "jsonschema 0.55.1",
  "quote",
  "regress",
@@ -463,7 +463,7 @@ name = "filament-verification-fuzz"
 version = "0.0.0"
 dependencies = [
  "filament-verification",
- "ix-trace-rs 0.1.0",
+ "ix-trace-rs",
  "libfuzzer-sys",
 ]
 
@@ -767,11 +767,6 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
-
-[[package]]
-name = "ix-trace-rs"
-version = "0.1.0"
-source = "git+https://github.com/agent-ix/ix-trace-rs?rev=2ce4ebf47f726b9d76388220545cd0abda8a5cfb#2ce4ebf47f726b9d76388220545cd0abda8a5cfb"
 
 [[package]]
 name = "ix-trace-rs"
