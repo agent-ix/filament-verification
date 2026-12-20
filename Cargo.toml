@@ -29,6 +29,11 @@ name = "parser_portfolio"
 path = "tests/parser_portfolio.rs"
 required-features = ["native-process-test-fixture"]
 
+[[test]]
+name = "report"
+path = "tests/report.rs"
+required-features = ["native-process-test-fixture"]
+
 [[bin]]
 name = "qualification-oracle-fixture"
 path = "tests/support/qualification_oracle_fixture.rs"
@@ -58,7 +63,7 @@ ix-trace-rs = { version = "=0.1.3", git = "https://github.com/agent-ix/ix-trace-
 quire-analyze-method-contract = { git = "https://github.com/agent-ix/filament-analyze", rev = "ddc099b918a6a569987c96cda97d567d2d3bba33", package = "quire-analyze-method-contract", version = "=0.1.0" }
 rustix = { version = "1.1.2", features = ["fs", "process"] }
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.145"
+serde_json = { version = "1.0.145", features = ["unbounded_depth"] }
 serde_json_canonicalizer = "=0.3.2"
 sha2 = "0.10.9"
 tempfile = "3.23.0"

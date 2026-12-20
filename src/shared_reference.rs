@@ -393,22 +393,29 @@ pub fn parse_strict_bounded_json(bytes: &[u8]) -> Result<Value, VerificationErro
         ));
     }
     reject_unrepresentable_integer_tokens(bytes)?;
+    let failure = std::cell::Cell::new(VerificationErrorCode::InvalidWire);
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
-    let value = StrictSeed { depth: 0 }
-        .deserialize(&mut deserializer)
-        .map_err(|error| strict_decode_error(&error))?;
+    // StrictSeed applies the contract depth limit before entering each value.
+    deserializer.disable_recursion_limit();
+    let value = StrictSeed {
+        depth: 0,
+        failure: &failure,
+    }
+    .deserialize(&mut deserializer)
+    .map_err(|error| refusal(failure.get(), error.to_string()))?;
     deserializer
         .end()
-        .map_err(|error| strict_decode_error(&error))?;
+        .map_err(|error| refusal(VerificationErrorCode::InvalidWire, error.to_string()))?;
     Ok(value)
 }
 
 #[derive(Clone, Copy)]
-struct StrictSeed {
+struct StrictSeed<'a> {
     depth: usize,
+    failure: &'a std::cell::Cell<VerificationErrorCode>,
 }
 
-impl<'de> DeserializeSeed<'de> for StrictSeed {
+impl<'de> DeserializeSeed<'de> for StrictSeed<'_> {
     type Value = Value;
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
@@ -416,17 +423,25 @@ impl<'de> DeserializeSeed<'de> for StrictSeed {
         D: Deserializer<'de>,
     {
         if self.depth > MAX_JSON_DEPTH {
+            self.failure.set(VerificationErrorCode::JsonNestingTooDeep);
             return Err(serde::de::Error::custom(DEPTH_MARKER));
         }
-        deserializer.deserialize_any(StrictVisitor { depth: self.depth })
+        deserializer.deserialize_any(StrictVisitor(self))
     }
 }
 
-struct StrictVisitor {
-    depth: usize,
+struct StrictVisitor<'a>(StrictSeed<'a>);
+
+impl<'a> StrictSeed<'a> {
+    fn child(self) -> StrictSeed<'a> {
+        Self {
+            depth: self.depth + 1,
+            ..self
+        }
+    }
 }
 
-impl<'de> Visitor<'de> for StrictVisitor {
+impl<'de> Visitor<'de> for StrictVisitor<'_> {
     type Value = Value;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -474,7 +489,7 @@ impl<'de> Visitor<'de> for StrictVisitor {
     where
         D: Deserializer<'de>,
     {
-        StrictSeed { depth: self.depth }.deserialize(deserializer)
+        self.0.deserialize(deserializer)
     }
 
     fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
@@ -482,10 +497,9 @@ impl<'de> Visitor<'de> for StrictVisitor {
         A: SeqAccess<'de>,
     {
         let mut values = Vec::new();
-        while let Some(value) = sequence.next_element_seed(StrictSeed {
-            depth: self.depth + 1,
-        })? {
+        while let Some(value) = sequence.next_element_seed(self.0.child())? {
             if values.len() == MAX_ARRAY_ITEMS {
+                self.0.failure.set(VerificationErrorCode::JsonArrayTooLarge);
                 return Err(serde::de::Error::custom(ARRAY_MARKER));
             }
             values.push(value);
@@ -505,25 +519,11 @@ impl<'de> Visitor<'de> for StrictVisitor {
                     "{DUPLICATE_MARKER}: {key:?}"
                 )));
             }
-            let value = object.next_value_seed(StrictSeed {
-                depth: self.depth + 1,
-            })?;
+            let value = object.next_value_seed(self.0.child())?;
             fields.push((key, value));
         }
         Ok(Value::Object(fields.into_iter().collect::<Map<_, _>>()))
     }
-}
-
-fn strict_decode_error(error: &serde_json::Error) -> VerificationError {
-    let detail = error.to_string();
-    let code = if detail.contains(DEPTH_MARKER) {
-        VerificationErrorCode::JsonNestingTooDeep
-    } else if detail.contains(ARRAY_MARKER) {
-        VerificationErrorCode::JsonArrayTooLarge
-    } else {
-        VerificationErrorCode::InvalidWire
-    };
-    refusal(code, detail)
 }
 
 fn reject_unrepresentable_integer_tokens(bytes: &[u8]) -> Result<(), VerificationError> {

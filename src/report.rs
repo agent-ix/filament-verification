@@ -15,7 +15,7 @@ use crate::contracts::{
 };
 use crate::evidence::assess_evidence;
 use crate::measurement::validate_measurement_series;
-use crate::parser_portfolio::ParserPortfolioSelection;
+use crate::parser_portfolio::{MeasuredParserPortfolio, ParserPortfolioSelection};
 use crate::shared_reference::{
     ValidatedSharedReference, parse_strict_bounded_json, reference_key, reference_matches,
     reference_sequence_matches, validate_proof_consistency,
@@ -34,6 +34,7 @@ pub struct DispositionInput<'a> {
 
 /// Seals a validated automated core and binds zero or one exact human disposition.
 ///
+/// The supplied core must agree with the evidence retained by the collector.
 /// The digest covers the core alone. An absent disposition yields an incomplete
 /// report; the function does not create, authenticate, persist, or orchestrate
 /// human evidence.
@@ -44,7 +45,7 @@ pub struct DispositionInput<'a> {
 #[implements("FR-021-AC-6", "FR-021-AC-7")]
 pub fn assemble_portfolio_report(
     core: &Value,
-    execution_selection: &ParserPortfolioSelection,
+    collected: &MeasuredParserPortfolio,
     validated_references: &[ValidatedSharedReference],
     selected_procedure: &Value,
     validated_procedure: &ValidatedSharedReference,
@@ -52,18 +53,30 @@ pub fn assemble_portfolio_report(
     dispositions: &[DispositionInput<'_>],
 ) -> Result<Value, VerificationError> {
     validate_schema_definition("Vp04AutomatedReportCore", core)?;
-    validate_proof_consistency(
+    let execution_selection = collected.selection();
+    let supplied_proofs = || {
         validated_references
             .iter()
+            .chain(std::iter::once(validated_procedure))
+    };
+    validate_proof_consistency(supplied_proofs())?;
+    let admitted_proofs = || {
+        collected
+            .validated_references()
+            .iter()
             .chain(execution_selection.proofs().map(|(_, _, proof)| proof))
-            .chain(std::iter::once(validated_procedure)),
-    )?;
+    };
+    validate_proof_consistency(supplied_proofs().chain(admitted_proofs())).map_err(|error| {
+        invalid_core("report proofs disagree with the admitted collection")
+            .with_context("cause", error.code().as_str())
+    })?;
     validate_core_references(core, execution_selection)?;
     validate_measurement_bindings(core)?;
     validate_reproduction_bindings(core, execution_selection)?;
     validate_selected_reference(selected_procedure, validated_procedure, "review-procedure")?;
     validate_core_bindings(core, selected_procedure)?;
-    validate_core_assessment(core, validated_references)?;
+    validate_core_assessment(core, collected.validated_references())?;
+    validate_collected_evidence(core, collected)?;
     if expected_reviewer.is_empty() {
         return Err(foreign("selected reviewer identity is empty"));
     }
@@ -83,10 +96,9 @@ pub fn assemble_portfolio_report(
     })?;
     let (disposition_ref, disposition, status) = if let Some(input) = dispositions.first() {
         validate_proof_consistency(
-            validated_references
-                .iter()
-                .chain(execution_selection.proofs().map(|(_, _, proof)| proof))
-                .chain([validated_procedure, input.validated_reference]),
+            supplied_proofs()
+                .chain(admitted_proofs())
+                .chain(std::iter::once(input.validated_reference)),
         )?;
         let disposition =
             validate_disposition(input, &core_digest, selected_procedure, expected_reviewer)?;
@@ -104,6 +116,28 @@ pub fn assemble_portfolio_report(
     });
     validate_schema_definition("Vp04PortfolioReport", &report)?;
     Ok(report)
+}
+
+fn validate_collected_evidence(
+    core: &Value,
+    collected: &MeasuredParserPortfolio,
+) -> Result<(), VerificationError> {
+    for field in ["commands", "plan", "nativeRuns", "results", "assessment"] {
+        if !jcs_equal(&core[field], &collected.execution()[field])? {
+            return Err(
+                invalid_core("report evidence differs from the admitted collection")
+                    .with_context("field", field),
+            );
+        }
+    }
+    if core["assessedAt"] != collected.assessed_at()
+        || !jcs_equal(&core["measurements"], collected.measurements())?
+    {
+        return Err(invalid_core(
+            "report measurements or assessment time differ from the admitted collection",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_reproduction_bindings(

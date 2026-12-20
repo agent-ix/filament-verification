@@ -127,12 +127,41 @@ impl ParserPortfolioSelection {
 /// Output from the prescribed five-repetition VP04 collection.
 #[derive(Clone, Debug)]
 pub struct MeasuredParserPortfolio {
-    /// The exact selection admitted for the native execution and its measurements.
-    pub selection: ParserPortfolioSelection,
-    /// The complete portfolio execution from the fifth repetition.
-    pub execution: Value,
+    selection: ParserPortfolioSelection,
+    validated_references: Vec<ValidatedSharedReference>,
+    execution: Value,
+    measurements: Value,
+    assessed_at: String,
+}
+
+impl MeasuredParserPortfolio {
+    /// The exact selection admitted for the native execution and measurements.
+    #[must_use]
+    pub const fn selection(&self) -> &ParserPortfolioSelection {
+        &self.selection
+    }
+
+    /// The last retained complete-run record.
+    #[must_use]
+    pub const fn execution(&self) -> &Value {
+        &self.execution
+    }
+
     /// All 16 raw slots and deterministic phase summaries.
-    pub measurements: Value,
+    #[must_use]
+    pub const fn measurements(&self) -> &Value {
+        &self.measurements
+    }
+
+    /// The assessment time used by the collected execution.
+    #[must_use]
+    pub fn assessed_at(&self) -> &str {
+        &self.assessed_at
+    }
+
+    pub(crate) fn validated_references(&self) -> &[ValidatedSharedReference] {
+        &self.validated_references
+    }
 }
 
 /// Runs the fixed direct, roundtrip, and complete phases for five sequential repetitions.
@@ -214,8 +243,10 @@ pub fn collect_parser_portfolio_measurements(
     )?;
     Ok(MeasuredParserPortfolio {
         selection: request.selection.clone(),
+        validated_references: validated_references.to_vec(),
         execution,
         measurements,
+        assessed_at: request.produced_at.clone(),
     })
 }
 

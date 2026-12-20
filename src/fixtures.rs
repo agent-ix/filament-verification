@@ -118,14 +118,14 @@ fn validate_fixture_record(
             if !mask_historical_shape(&mut diagnostic)? {
                 return Err(error);
             }
-            validate_schema_definition(definition, &diagnostic)?;
+            validate_current(&diagnostic)?;
             Ok((0, Some(regenerate_from)))
         }
         Err(error) => Err(error),
     }
 }
 
-// Probe for unrelated schema errors after the current validator has already
+// Probe for unrelated schema and semantic errors after the current validator has already
 // refused the archived record. The diagnostic value is never accepted or returned.
 fn mask_historical_shape(value: &mut Value) -> Result<bool, VerificationError> {
     if value["wireVersion"] == ENVELOPE_VERSION

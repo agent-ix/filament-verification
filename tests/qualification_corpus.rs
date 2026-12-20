@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_verification::contracts::VerificationErrorCode;
 use filament_verification::qualification_corpus::{
     QualificationCorpusOutcome, qualify_corpus_manifest,
 };
@@ -153,7 +154,7 @@ fn proofs(value: &Value, bytes: &BTreeMap<String, Vec<u8>>) -> Vec<ValidatedShar
     let support = || ReferenceSupport {
         wire_versions: BTreeMap::from([(
             "filament-verification.qualification-corpus/v1".to_owned(),
-            BTreeSet::from(["1".to_owned()]),
+            BTreeSet::from(["1".to_owned(), "2".to_owned()]),
         )]),
         ..ReferenceSupport::default()
     };
@@ -536,6 +537,78 @@ fn tc_040_refuses_identity_class_rights_and_reference_drift() {
         )
         .is_err(),
         "a replay run admitted lineage inputs it did not execute"
+    );
+}
+
+#[trace("TC-040", "FR-023-AC-5")]
+#[test]
+fn tc_040_refuses_same_key_for_distinct_entries_and_supported_wires() {
+    let profile = frozen_profile();
+    let (mut manifest, bytes) = corpus();
+    let first = manifest["entries"][0]["artifactRef"].clone();
+    for wire in ["1", "2"] {
+        manifest["entries"][1]["artifactRef"] = first.clone();
+        manifest["entries"][1]["artifactRef"]["value"]["wire"]["version"] = json!(wire);
+        let selected = proofs_from_independent_readers(&manifest, &bytes);
+        let error = qualify_corpus_manifest(manifest.clone(), &profile, &selected)
+            .expect_err("duplicate immutable key cannot qualify a corpus");
+        assert_eq!(
+            error.code(),
+            VerificationErrorCode::InvalidCorpusManifest,
+            "{wire}"
+        );
+        let cause = if wire == "1" {
+            "malformed"
+        } else {
+            "identity_content_conflict"
+        };
+        assert_eq!(
+            error.context().get("value").map(String::as_str),
+            Some(cause)
+        );
+    }
+}
+
+#[trace("TC-040", "FR-023-AC-5")]
+#[test]
+fn tc_040_requires_every_exact_replay_proof_before_corpus_qualification() {
+    let profile = frozen_profile();
+    let (manifest, mut bytes) = corpus();
+    let mut envelopes = Vec::new();
+    collect_artifacts(&manifest, &mut envelopes);
+    assert!(matches!(
+        qualify_corpus_manifest(manifest.clone(), &profile, &proofs(&manifest, &bytes)),
+        Ok(QualificationCorpusOutcome::Complete(_))
+    ));
+    for (identity, cause) in [
+        ("generator", "generatorRef"),
+        ("run:generated", "replayRunRef"),
+        ("input:generated", "generated"),
+    ] {
+        let mut selected = proofs(&manifest, &bytes);
+        let index = envelopes
+            .iter()
+            .position(|envelope| envelope["value"]["identity"] == identity)
+            .expect("required independent control");
+        selected.remove(index);
+        let error = qualify_corpus_manifest(manifest.clone(), &profile, &selected)
+            .expect_err("missing proof must refuse the whole corpus");
+        assert_eq!(error.code(), VerificationErrorCode::InvalidCorpusManifest);
+        assert_eq!(
+            error.context().get("value").map(String::as_str),
+            Some(cause)
+        );
+    }
+    bytes.insert(
+        "input:generated".into(),
+        b"substituted derived output".to_vec(),
+    );
+    let error = qualify_corpus_manifest(manifest.clone(), &profile, &proofs(&manifest, &bytes))
+        .expect_err("substituted source bytes must refuse the whole corpus");
+    assert_eq!(error.code(), VerificationErrorCode::InvalidCorpusManifest);
+    assert!(
+        error.to_string().contains("exact retained output bytes"),
+        "{error}"
     );
 }
 

@@ -274,6 +274,38 @@ fn tc_046_freezes_e02_accepted_interface_identity() {
     }
 }
 
+#[trace("TC-046", "FR-001-AC-6")]
+#[test]
+fn tc_046_validates_current_reference_fields_through_the_public_e02_route() {
+    let result = fixture("results.json")["results"][0].clone();
+    let reference = &result["subjectRefs"][0]["value"];
+    assert_eq!(reference.get("language"), Some(&Value::Null));
+    assert_eq!(reference.get("semanticProfile"), Some(&Value::Null));
+    assert_eq!(reference.get("requiredFeatures"), Some(&json!([])));
+    validate_contract(result.clone()).expect("explicit nulls and empty feature set");
+    for field in ["language", "semanticProfile", "requiredFeatures"] {
+        let mut omitted = result.clone();
+        omitted["subjectRefs"][0]["value"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert_eq!(
+            validate_contract(omitted).expect_err(field).code(),
+            VerificationErrorCode::SchemaViolation
+        );
+    }
+    let mut retired = result;
+    let historical = archived_fixture("results.json");
+    retired["subjectRefs"][0] = historical["results"][0]["subjectRefs"][0].clone();
+    assert_eq!(retired["contractVersion"], contract_version());
+    assert_eq!(
+        validate_contract(retired)
+            .expect_err("historical reference shape")
+            .code(),
+        VerificationErrorCode::SchemaViolation
+    );
+}
+
 #[trace("TC-046", "FR-028-AC-3")]
 #[test]
 fn tc_046_refuses_lossy_cross_repository_result_projections() {
@@ -432,6 +464,23 @@ fn tc_005_executes_the_schema_against_every_fixture() {
     let failure = validate_all_fixtures(temporary.path()).expect_err("unrelated missing policyId");
     assert!(failure.to_string().contains("policyId"), "{failure}");
     assert_eq!(fs::read(&path).expect("saved bytes"), bytes);
+}
+
+#[trace("TC-005", "FR-003-AC-4")]
+#[test]
+fn tc_005_preserves_catalog_semantic_refusal_amid_historical_references() {
+    let temporary = tempfile::tempdir().expect("historical catalog fixture");
+    let mut mixed = archived_fixture("quoin-catalog-export.json");
+    let methods = mixed["catalog"]["methods"]
+        .as_array_mut()
+        .expect("catalog methods");
+    methods[1]["id"] = methods[0]["id"].clone();
+    let path = temporary.path().join("quoin-catalog-export.json");
+    let saved = serde_json::to_vec(&mixed).expect("archived bytes");
+    fs::write(&path, &saved).expect("write archive");
+    let error = validate_all_fixtures(temporary.path()).expect_err("duplicate method ID");
+    assert_eq!(error.code(), VerificationErrorCode::DuplicateTechniqueId);
+    assert_eq!(fs::read(path).expect("archived bytes"), saved);
 }
 
 #[trace("TC-006", "FR-003-AC-2", "FR-003-AC-3", "NFR-002-AC-2")]

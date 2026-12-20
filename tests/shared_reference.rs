@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_verification::contracts::VerificationErrorCode;
+use filament_verification::contracts::{MAX_ARRAY_ITEMS, MAX_JSON_DEPTH, VerificationErrorCode};
 use filament_verification::evidence::assess_evidence;
 use filament_verification::shared_reference::{
     ARTIFACT_VERSION, ArtifactExpectation, ENVELOPE_VERSION, ReferenceExpectation,
@@ -240,6 +240,38 @@ fn raw_duplicate_keys_refuse_before_version_dispatch_and_legacy_shapes_refuse() 
             VerificationErrorCode::InvalidWire,
         );
     }
+}
+
+#[test]
+#[trace("FR-016-AC-3", "NFR-005-AC-2", "NFR-005-AC-3")]
+fn raw_refusal_codes_follow_the_decoder_failure() {
+    for name in [
+        "shared-reference nesting limit exceeded",
+        "shared-reference array limit exceeded",
+    ] {
+        let bytes = format!(r#"{{"{name}":0,"{name}":1}}"#);
+        assert_eq!(
+            parse_strict_bounded_json(bytes.as_bytes())
+                .expect_err("duplicate key")
+                .code(),
+            VerificationErrorCode::InvalidWire,
+        );
+    }
+    let depth = MAX_JSON_DEPTH + 1;
+    let nested = format!("{}0{}", "[".repeat(depth), "]".repeat(depth));
+    assert_eq!(
+        parse_strict_bounded_json(nested.as_bytes())
+            .expect_err("depth limit")
+            .code(),
+        VerificationErrorCode::JsonNestingTooDeep
+    );
+    let array = serde_json::to_vec(&vec![0; MAX_ARRAY_ITEMS + 1]).expect("oversized array");
+    assert_eq!(
+        parse_strict_bounded_json(&array)
+            .expect_err("array limit")
+            .code(),
+        VerificationErrorCode::JsonArrayTooLarge
+    );
 }
 
 #[test]
