@@ -10,11 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use crate::contracts::{
-    MAX_ARRAY_ITEMS, VerificationError, VerificationErrorCode, jcs_canonicalize, jcs_sha256,
+    MAX_ARRAY_ITEMS, VerificationError, VerificationErrorCode, jcs_sha256,
     validate_schema_definition, wire,
 };
 use crate::qualification_profile::FrozenQualificationProfile;
-use crate::shared_reference::{ValidatedSharedReference, parse_strict_bounded_json};
+use crate::shared_reference::{
+    ValidatedSharedReference, artifact_identity, parse_strict_bounded_json, reference_key,
+    validate_proof_consistency,
+};
 
 /// One explicitly owned population gap retained in the corpus denominator.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -112,6 +115,8 @@ pub fn qualify_corpus_manifest(
         ));
     }
 
+    validate_proof_consistency(validated_references)
+        .map_err(|error| invalid("conflicting corpus proofs", error.code().as_str()))?;
     let proof_index = validated_references
         .iter()
         .filter_map(ValidatedSharedReference::artifact_proof)
@@ -140,7 +145,7 @@ pub fn qualify_corpus_manifest(
                 entry_id,
             ));
         }
-        let canonical = jcs_canonicalize(artifact_ref)?;
+        let canonical = reference_key(artifact_ref)?;
         let bytes = require_proof(&canonical, "source", &proof_index, entry_id)?;
         retained_bytes.insert(Box::<str>::from(entry_id), Box::<[u8]>::from(bytes));
 
@@ -259,10 +264,10 @@ fn validate_replay(
 ) -> Result<(), VerificationError> {
     let lineage = &entry["lineage"];
     if generated {
-        let generator = jcs_canonicalize(&lineage["generatorRef"])?;
+        let generator = reference_key(&lineage["generatorRef"])?;
         require_proof(&generator, "executable-projection", proofs, "generatorRef")?;
     }
-    let replay = jcs_canonicalize(&lineage["replayRunRef"])?;
+    let replay = reference_key(&lineage["replayRunRef"])?;
     let replay_bytes = require_proof(&replay, "run-artifact", proofs, "replayRunRef")?;
     let run = parse_strict_bounded_json(replay_bytes)?;
     validate_schema_definition("QualificationCorpusReplayRun", &run)?;
@@ -437,25 +442,6 @@ fn string_set<'a>(value: &'a Value, field: &str) -> Result<BTreeSet<&'a str>, Ve
 fn byte_digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("sha256:{:x}", Sha256::digest(bytes))
-}
-
-fn artifact_identity(value: &Value) -> Result<[&str; 8], VerificationError> {
-    let at = |pointer| {
-        value
-            .pointer(pointer)
-            .and_then(Value::as_str)
-            .ok_or_else(|| invalid("artifact identity field is not a string", pointer))
-    };
-    Ok([
-        at("/value/refVersion")?,
-        at("/value/kind")?,
-        at("/value/authority")?,
-        at("/value/identity")?,
-        at("/value/revision/namespace")?,
-        at("/value/revision/value")?,
-        at("/value/wire/identity")?,
-        at("/value/wire/version")?,
-    ])
 }
 
 fn invalid(message: &str, value: &str) -> VerificationError {

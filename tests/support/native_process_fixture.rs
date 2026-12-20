@@ -96,7 +96,7 @@ fn parser_parse(mut arguments: impl Iterator<Item = String>) {
                 "status": "refused",
                 "phase": "parse",
                 "code": "invalid_syntax",
-                "source": {"identity": identity, "revision": revision},
+                "source": {"identity": identity, "digest": format!("sha256:{:x}", Sha256::digest(&bytes))},
                 "path": path,
                 "span": {
                     "start": {"byte": 249, "line": 6, "column": 1},

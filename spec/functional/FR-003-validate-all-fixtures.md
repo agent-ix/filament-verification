@@ -22,15 +22,28 @@ When fixture validation runs, the fixture validator SHALL execute an explicit sc
 
 ## Outputs
 
-- A per-file contract count, or a failing diagnostic.
+- A per-file contract count, historical refusal with its regeneration source,
+  or a failing diagnostic.
+
+## Behavior
+
+The fixture validator SHALL preserve the saved bytes of `portfolio.json`,
+`results.json` and `quoin-catalog-export.json`. These records are inputs for
+expected historical-shape refusal. A historical fixture handler SHALL verify
+the expected refusal of the old shared-reference shape and identify the
+source that owns regeneration. An unrelated error still fails the handler.
+Current positive coverage comes from fresh bounded portfolio and real producer
+output. The validator SHALL validate the advice export and fresh outputs
+through current public contract paths.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-003-AC-1 | The four retained JSON fixtures and every embedded or adapted public contract instance pass the authoritative schema. | Test (TC-005) |
+| FR-003-AC-1 | The saved portfolio, results and Quoin catalog export receive the expected historical structural refusal and are identified for regeneration. The advice export and fresh current output pass their respective handlers. | Test |
 | FR-003-AC-2 | A newly discovered JSON fixture without a registered handler fails validation and names the file. | Test (TC-006) |
 | FR-003-AC-3 | Fixture validation executes as a distinct CI step before the unit-test suite. | Inspection (TC-006) |
+| FR-003-AC-4 | An unrelated validation error under a known historical filename fails. Validation leaves the saved files unchanged. | Test |
 
 ## Dependencies
 

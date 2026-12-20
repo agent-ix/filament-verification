@@ -21,14 +21,14 @@ statistical_design:
     comparator: le
     baseline: external-reference
 protected_apparatus:
-  - contracts/e02-draft-2.schema.json
+  - Cargo.lock
   - src/qualification_profile.rs
   - tests/qualification_profile.rs
 negative_controls:
   - kind: apparatus-edit
     description: >-
       the QualificationProfile, QualificationResourceBudget, and
-      QualificationEvidenceRequirement shapes in contracts/e02-draft-2.schema.json,
+      QualificationEvidenceRequirement shapes in the public E02 schema selected by Cargo.lock,
       the validation and freeze checks in src/qualification_profile.rs, and the
       tests in tests/qualification_profile.rs that pin those refusals are protected,
       so editing any of them to loosen what a profile must declare -- including where
@@ -134,7 +134,7 @@ hide one phase over its budget.
 
 ## Protected Apparatus
 
-`contracts/e02-draft-2.schema.json` declares the `QualificationProfile`,
+The Verification Contracts E02 schema selected by `Cargo.lock` declares the `QualificationProfile`,
 `QualificationResourceBudget`, and `QualificationEvidenceRequirement` shapes that decide
 what a profile must declare, including each budget's `phase` and
 `maximumWallClockNanoseconds`. `src/qualification_profile.rs` validates a candidate

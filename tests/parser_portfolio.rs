@@ -5,142 +5,111 @@
 
 #![cfg(target_os = "linux")]
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-
+use engineering_assurance::producer_execution::ContentDigest;
 use filament_verification::contracts::VerificationErrorCode;
 use filament_verification::evidence::assess_evidence;
 use filament_verification::fixtures::validate_fixture_result_references;
-use filament_verification::native_process::{NativeProcessExecutor, NativeProcessOutput};
+use filament_verification::native_process::NativeProcessOutput;
 use filament_verification::parser_portfolio::{
-    ParserDiagnostic, ParserPortfolioRequest, ParserSource, execute_parser_portfolio,
-    validate_diagnostic_response, validate_native_task, validate_parsed_response,
+    ParserDiagnostic, execute_parser_portfolio, validate_diagnostic_response, validate_native_task,
+    validate_parsed_response,
 };
-use filament_verification::shared_reference::ValidatedSharedReference;
+use filament_verification::report::{DispositionInput, assemble_portfolio_report};
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use tempfile::TempDir;
+use serde_json::json;
 
-struct Candidate {
-    root: TempDir,
-    executable: PathBuf,
-    valid: PathBuf,
-    mutation: PathBuf,
-}
+#[path = "support/current_reference.rs"]
+mod current_reference;
+#[path = "support/reference_proofs.rs"]
+mod reference_proofs;
+use reference_proofs::{artifact_envelope, artifact_proof};
 
-impl Candidate {
-    fn new() -> Self {
-        let built = Path::new(env!("CARGO_BIN_EXE_native-process-fixture"));
-        let parent = built.parent().expect("fixture build directory");
-        let root = tempfile::Builder::new()
-            .prefix("filament-verification-parser-")
-            .tempdir_in(parent)
-            .expect("candidate root");
-        let executable = root.path().join("fsl");
-        fs::hard_link(built, &executable).expect("immutable fixture link");
-        let valid = root.path().join("valid.native");
-        let mutation = root.path().join("mutation.native");
-        fs::write(&valid, b"clause\ninvariant\n").expect("valid source");
-        fs::write(&mutation, b"clause\ninvarianx\n").expect("mutation source");
-        Self {
-            root,
-            executable,
-            valid,
-            mutation,
-        }
+#[path = "support/parser_portfolio.rs"]
+mod native_fixture;
+use native_fixture::{Candidate, measured_report_core, request, retained};
+
+#[test]
+#[trace("FR-019-AC-7", "FR-020-AC-10", "FR-021-AC-7")]
+fn measured_native_portfolio_seals_with_its_exact_selected_proofs() {
+    let native = Candidate::new();
+    let executor = native.executor();
+    let (request, references) = request(&native, "fixture:formatted");
+    let measured = native_fixture::collect(&executor, &request, &references);
+    let plan = &measured.execution()["plan"];
+    let procedure = plan["tasks"]
+        .as_array()
+        .expect("tasks")
+        .iter()
+        .find(|task| task["input"]["kind"] == "manual")
+        .expect("manual task")["input"]["reviewProcedureRef"]
+        .clone();
+    let procedure_proof = artifact_proof(&procedure, b"external review procedure");
+    let core = measured_report_core(&measured);
+    let seal = |dispositions: &[DispositionInput<'_>]| {
+        assemble_portfolio_report(
+            &core,
+            &measured,
+            &references,
+            &procedure,
+            &procedure_proof,
+            "reviewer",
+            dispositions,
+        )
+    };
+    for result in measured.execution()["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(3)
+    {
+        assert_eq!(result["execution"]["status"], "completed");
     }
-
-    fn executor(&self) -> NativeProcessExecutor {
-        NativeProcessExecutor::admit(self.root.path(), &self.executable).expect("admit fixture")
-    }
-}
-
-fn retained() -> Value {
-    serde_json::from_str(include_str!("../evidence/local-catalog-portfolio.json"))
-        .expect("retained portfolio")
-}
-
-fn context(result: &Value, result_id: &str) -> Value {
-    let mut context = result.clone();
-    let fields = context.as_object_mut().expect("result object");
-    for field in [
-        "contractVersion",
-        "kind",
-        "producedAt",
-        "execution",
-        "logical",
-        "activation",
-        "participation",
-        "nativeArtifacts",
-    ] {
-        fields.remove(field);
-    }
-    fields.insert("resultId".into(), json!(result_id));
-    context
-}
-
-fn request(
-    candidate: &Candidate,
-    formatted_revision: &str,
-) -> (ParserPortfolioRequest, Vec<ValidatedSharedReference>) {
-    let retained = retained();
-    let results = retained["results"].as_array().expect("retained results");
-    let direct = context(&results[0], "VP04-DIRECT");
-    let roundtrip = context(&results[1], "VP04-ROUNDTRIP");
-    let adverse = context(&results[0], "VP04-ADVERSE");
-    let manual = context(&results[2], "VP04-MANUAL");
-    let packet = json!({"results": [results[0].clone(), results[1].clone(), results[0].clone(), results[2].clone()]});
-    let references = validate_fixture_result_references(&packet).expect("strict contribution refs");
-    let valid_bytes = fs::read(&candidate.valid).expect("valid bytes");
-    let diagnostic = json!({
-        "status": "refused", "phase": "parse", "code": "invalid_syntax",
-        "source": {"identity": "vp04:mutation", "revision": "fixture:mutation"},
-        "path": candidate.mutation.to_string_lossy(),
-        "span": {
-            "start": {"byte": 249, "line": 6, "column": 1},
-            "end": {"byte": 258, "line": 6, "column": 10}
-        },
-        "message": "expected a clause keyword"
+    let incomplete = seal(&[]).expect("sealed automated core");
+    let disposition = json!({
+        "schemaVersion": "filament-verification.vp04-disposition/v1",
+        "dispositionId": "selected-disposition", "coreDigest": incomplete["coreDigest"],
+        "reviewer": "reviewer", "procedureRef": procedure,
+        "observedAt": "2026-09-09T20:00:00Z", "value": "accept",
     });
-    (
-        ParserPortfolioRequest {
-            execution_id: "VP04-EXECUTION".into(),
-            candidate_digest: format!(
-                "sha256:{:x}",
-                Sha256::digest(fs::read(&candidate.executable).expect("candidate bytes"))
-            ),
-            produced_at: retained["producedAt"].as_str().expect("producedAt").into(),
-            valid_source: ParserSource {
-                path: candidate.valid.clone(),
-                identity: "vp04:valid".into(),
-                revision: "fixture:valid".into(),
-                digest: format!("sha256:{:x}", Sha256::digest(valid_bytes)),
-                clauses: 4,
-                imports: 1,
-            },
-            mutation: ParserDiagnostic {
-                identity: "vp04:mutation".into(),
-                revision: "fixture:mutation".into(),
-                path: candidate.mutation.clone(),
-                digest: format!(
-                    "sha256:{:x}",
-                    Sha256::digest(fs::read(&candidate.mutation).expect("mutation bytes"))
-                ),
-                expected: diagnostic,
-            },
-            formatted_revision: formatted_revision.into(),
-            environment: BTreeMap::new(),
-            deadline_seconds: 2.0,
-            plan: retained["plan"].clone(),
-            direct_context: direct,
-            roundtrip_context: roundtrip,
-            adverse_context: adverse,
-            manual_context: manual,
-        },
-        references,
-    )
+    let bytes = serde_json::to_vec(&disposition).expect("disposition bytes");
+    let reference = artifact_envelope(
+        "review-disposition",
+        "disposition:current",
+        "application/json",
+    );
+    let validated_reference = artifact_proof(&reference, &bytes);
+    let input = DispositionInput {
+        reference: &reference,
+        validated_reference: &validated_reference,
+        bytes: &bytes,
+    };
+    assert_eq!(
+        seal(&[input]).expect("bound disposition")["status"],
+        "final"
+    );
+    let detached_reference = artifact_envelope(
+        "review-disposition",
+        "disposition:other",
+        "application/json",
+    );
+    assert_eq!(
+        seal(&[DispositionInput {
+            reference: &detached_reference,
+            ..input
+        }])
+        .expect_err("same role with substituted reference")
+        .code(),
+        VerificationErrorCode::UnsupportedDisposition,
+    );
+    assert_eq!(
+        seal(&[DispositionInput {
+            bytes: b"substituted",
+            ..input
+        }])
+        .expect_err("same reference with substituted bytes")
+        .code(),
+        VerificationErrorCode::InvalidReportDigest,
+    );
 }
 
 #[trace("TC-034", "FR-019-AC-1", "FR-019-AC-2")]
@@ -267,7 +236,11 @@ fn tc_034_discriminates_every_exact_parser_protocol_field() {
         VerificationErrorCode::MalformedMethodResponse
     );
 
-    let diagnostic = portfolio.mutation.expected.clone();
+    assert_exact_diagnostic(&portfolio.mutation);
+}
+
+fn assert_exact_diagnostic(mutation: &ParserDiagnostic) {
+    let diagnostic = mutation.expected.clone();
     let valid_diagnostic = NativeProcessOutput {
         exit_code: 1,
         stdout: String::new(),
@@ -279,7 +252,6 @@ fn tc_034_discriminates_every_exact_parser_protocol_field() {
         "/phase",
         "/code",
         "/source/identity",
-        "/source/revision",
         "/path",
         "/span/start/byte",
         "/span/start/line",
@@ -300,6 +272,23 @@ fn tc_034_discriminates_every_exact_parser_protocol_field() {
                 .expect_err("diagnostic drift")
                 .code(),
             VerificationErrorCode::MalformedMethodResponse
+        );
+    }
+    let mut changed = diagnostic.clone();
+    changed["source"]["digest"] = json!(format!("sha256:{}", "0".repeat(64)));
+    let mut old = diagnostic.clone();
+    old["source"].as_object_mut().unwrap().remove("digest");
+    old["source"]["revision"] = json!(mutation.revision);
+    for response in [changed, old] {
+        let output = NativeProcessOutput {
+            stderr: response.to_string(),
+            ..valid_diagnostic.clone()
+        };
+        assert_eq!(
+            validate_diagnostic_response(&output, &diagnostic)
+                .expect_err("wrong mutation bytes or old source fields")
+                .code(),
+            VerificationErrorCode::MalformedMethodResponse,
         );
     }
 }
@@ -381,12 +370,21 @@ fn tc_034_records_unexpected_process_and_protocol_failures() {
         VerificationErrorCode::InvalidInput
     );
     let (mut detached_candidate, detached_references) = request(&candidate, "fixture:formatted");
-    detached_candidate.candidate_digest = format!("sha256:{}", "0".repeat(64));
+    detached_candidate.selection.producer.executable_digest =
+        ContentDigest::of_bytes(b"foreign executable");
     assert_eq!(
         execute_parser_portfolio(&executor, &detached_candidate, &detached_references)
             .expect_err("detached candidate bytes")
             .code(),
         VerificationErrorCode::IdentityMismatch
+    );
+    let (mut detached_revision, references) = request(&candidate, "fixture:formatted");
+    detached_revision.direct_context["executionScope"]["revision"] = json!("foreign-revision");
+    assert_eq!(
+        execute_parser_portfolio(&executor, &detached_revision, &references)
+            .expect_err("detached result revision")
+            .code(),
+        VerificationErrorCode::IdentityMismatch,
     );
 }
 

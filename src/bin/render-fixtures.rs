@@ -22,9 +22,12 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<String, Box<dyn std::error::Error>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let portfolio = read_bounded_json(&root.join("fixtures/portfolio.json"))?;
-    let results = read_bounded_json(&root.join("fixtures/results.json"))?;
+    let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let [portfolio_path, results_path] = arguments.as_slice() else {
+        return Err("usage: render-fixtures <current-portfolio> <current-results>".into());
+    };
+    let portfolio = read_bounded_json(Path::new(portfolio_path))?;
+    let results = read_bounded_json(Path::new(results_path))?;
     Ok(serde_json::to_string_pretty(&render_fixture_packet(
         &portfolio, &results,
     )?)?)

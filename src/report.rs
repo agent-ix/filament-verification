@@ -5,15 +5,21 @@
 //!
 //! Governing requirement: FR-021.
 
+use engineering_assurance::producer_execution::ContentDigest;
+use ix_trace_rs::implements;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 use crate::contracts::{
     VerificationError, VerificationErrorCode, jcs_equal, jcs_sha256, validate_schema_definition,
 };
 use crate::evidence::assess_evidence;
-use crate::shared_reference::{ValidatedSharedReference, parse_strict_bounded_json};
+use crate::measurement::validate_measurement_series;
+use crate::parser_portfolio::{MeasuredParserPortfolio, ParserPortfolioSelection};
+use crate::shared_reference::{
+    ValidatedSharedReference, parse_strict_bounded_json, reference_key, reference_matches,
+    reference_sequence_matches, validate_proof_consistency,
+};
 
 /// One exact externally validated human disposition artifact.
 #[derive(Clone, Copy, Debug)]
@@ -22,12 +28,13 @@ pub struct DispositionInput<'a> {
     pub reference: &'a Value,
     /// Opaque proof that the strict shared-reference reader accepted the envelope and bytes.
     pub validated_reference: &'a ValidatedSharedReference,
-    /// Exact disposition payload bytes whose digest is named by `reference`.
+    /// Presented disposition payload bytes, compared with the proof's acquired bytes.
     pub bytes: &'a [u8],
 }
 
 /// Seals a validated automated core and binds zero or one exact human disposition.
 ///
+/// The supplied core must agree with the evidence retained by the collector.
 /// The digest covers the core alone. An absent disposition yields an incomplete
 /// report; the function does not create, authenticate, persist, or orchestrate
 /// human evidence.
@@ -35,8 +42,10 @@ pub struct DispositionInput<'a> {
 /// # Errors
 /// Returns the stable FR-021 refusal codes for duplicate, foreign, unsupported,
 /// or digest-invalid dispositions, and schema errors for an invalid core.
+#[implements("FR-021-AC-6", "FR-021-AC-7")]
 pub fn assemble_portfolio_report(
     core: &Value,
+    collected: &MeasuredParserPortfolio,
     validated_references: &[ValidatedSharedReference],
     selected_procedure: &Value,
     validated_procedure: &ValidatedSharedReference,
@@ -44,12 +53,30 @@ pub fn assemble_portfolio_report(
     dispositions: &[DispositionInput<'_>],
 ) -> Result<Value, VerificationError> {
     validate_schema_definition("Vp04AutomatedReportCore", core)?;
-    validate_core_references(core, validated_references)?;
+    let execution_selection = collected.selection();
+    let supplied_proofs = || {
+        validated_references
+            .iter()
+            .chain(std::iter::once(validated_procedure))
+    };
+    validate_proof_consistency(supplied_proofs())?;
+    let admitted_proofs = || {
+        collected
+            .validated_references()
+            .iter()
+            .chain(execution_selection.proofs().map(|(_, _, proof)| proof))
+    };
+    validate_proof_consistency(supplied_proofs().chain(admitted_proofs())).map_err(|error| {
+        invalid_core("report proofs disagree with the admitted collection")
+            .with_context("cause", error.code().as_str())
+    })?;
+    validate_core_references(core, execution_selection)?;
     validate_measurement_bindings(core)?;
-    validate_reproduction_bindings(core)?;
+    validate_reproduction_bindings(core, execution_selection)?;
     validate_selected_reference(selected_procedure, validated_procedure, "review-procedure")?;
     validate_core_bindings(core, selected_procedure)?;
-    validate_core_assessment(core, validated_references)?;
+    validate_core_assessment(core, collected.validated_references())?;
+    validate_collected_evidence(core, collected)?;
     if expected_reviewer.is_empty() {
         return Err(foreign("selected reviewer identity is empty"));
     }
@@ -68,6 +95,11 @@ pub fn assemble_portfolio_report(
         .with_context("cause", error.code().as_str())
     })?;
     let (disposition_ref, disposition, status) = if let Some(input) = dispositions.first() {
+        validate_proof_consistency(
+            supplied_proofs()
+                .chain(admitted_proofs())
+                .chain(std::iter::once(input.validated_reference)),
+        )?;
         let disposition =
             validate_disposition(input, &core_digest, selected_procedure, expected_reviewer)?;
         (input.reference.clone(), disposition, "final")
@@ -86,15 +118,38 @@ pub fn assemble_portfolio_report(
     Ok(report)
 }
 
-fn validate_reproduction_bindings(core: &Value) -> Result<(), VerificationError> {
-    let candidate_revision = core
-        .pointer("/candidateRef/value/revision/value")
+#[implements("FR-021-AC-2", "FR-021-AC-6")]
+fn validate_collected_evidence(
+    core: &Value,
+    collected: &MeasuredParserPortfolio,
+) -> Result<(), VerificationError> {
+    for field in ["commands", "plan", "nativeRuns", "results", "assessment"] {
+        if !jcs_equal(&core[field], &collected.execution()[field])? {
+            return Err(
+                invalid_core("report evidence differs from the admitted collection")
+                    .with_context("field", field),
+            );
+        }
+    }
+    if core["assessedAt"] != collected.assessed_at()
+        || !jcs_equal(&core["measurements"], collected.measurements())?
+    {
+        return Err(invalid_core(
+            "report measurements or assessment time differ from the admitted collection",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_reproduction_bindings(
+    core: &Value,
+    selection: &ParserPortfolioSelection,
+) -> Result<(), VerificationError> {
+    let candidate = &selection.producer;
+    let closure_identity = core
+        .pointer("/dependencyClosureRef/value/identity")
         .and_then(Value::as_str)
-        .ok_or_else(|| invalid_core("candidate revision is absent"))?;
-    let closure_digest = core
-        .pointer("/dependencyClosureRef/value/digest")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid_core("dependency-closure digest is absent"))?;
+        .ok_or_else(|| invalid_core("dependency-closure identity is absent"))?;
     let selected_subjects = json!([core["subjectRef"], core["mutationRef"]]);
     let inventory = core["plan"]["inventory"]
         .as_array()
@@ -108,16 +163,11 @@ fn validate_reproduction_bindings(core: &Value) -> Result<(), VerificationError>
         ));
     }
     for property in inventory {
-        if property["dependencyClosure"] != closure_digest
-            || property
-                .pointer("/executionScope/revision")
-                .and_then(Value::as_str)
-                != Some(candidate_revision)
-            || property
-                .pointer("/resultBinding/producerVersion")
-                .and_then(Value::as_str)
-                != Some(candidate_revision)
-            || !jcs_equal(&property["subjectRefs"], &selected_subjects)?
+        if property["dependencyClosure"] != closure_identity
+            || property["executionScope"]["revision"] != candidate.source_revision
+            || property["resultBinding"]["producer"] != candidate.name
+            || property["resultBinding"]["producerVersion"] != candidate.version
+            || !reference_sequence_matches(&property["subjectRefs"], &selected_subjects)?
         {
             return Err(invalid_core(
                 "plan inventory differs from the selected candidate, sources, or closure",
@@ -125,20 +175,11 @@ fn validate_reproduction_bindings(core: &Value) -> Result<(), VerificationError>
         }
     }
     for result in results {
-        if result["dependencyClosure"] != closure_digest
-            || result
-                .pointer("/executionScope/revision")
-                .and_then(Value::as_str)
-                != Some(candidate_revision)
-            || result
-                .pointer("/provenance/sourceRevision")
-                .and_then(Value::as_str)
-                != Some(candidate_revision)
-            || result
-                .pointer("/provenance/producerVersion")
-                .and_then(Value::as_str)
-                != Some(candidate_revision)
-            || !jcs_equal(&result["subjectRefs"], &selected_subjects)?
+        if result["dependencyClosure"] != closure_identity
+            || result["executionScope"]["revision"] != candidate.source_revision
+            || result["provenance"]["producer"] != candidate.name
+            || result["provenance"]["producerVersion"] != candidate.version
+            || !reference_sequence_matches(&result["subjectRefs"], &selected_subjects)?
         {
             return Err(invalid_core(
                 "result differs from the selected candidate, sources, or closure",
@@ -149,52 +190,44 @@ fn validate_reproduction_bindings(core: &Value) -> Result<(), VerificationError>
 }
 
 fn validate_measurement_bindings(core: &Value) -> Result<(), VerificationError> {
-    for (measurement_field, reference_field) in [
-        ("candidateIdentity", "candidateRef"),
-        ("environmentIdentity", "environmentRef"),
-    ] {
-        let measurement_identity = core
-            .pointer(&format!("/measurements/{measurement_field}"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| invalid_core("report measurement identity is absent"))?;
-        let reference_digest = core
-            .pointer(&format!("/{reference_field}/value/digest"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| invalid_core("report identity reference has no digest"))?;
-        if measurement_identity != reference_digest {
-            return Err(invalid_core(
-                "report measurement identity differs from its exact reference digest",
-            ));
-        }
-    }
-    Ok(())
+    let candidate = core["candidateRef"]["value"]["identity"]
+        .as_str()
+        .ok_or_else(|| invalid_core("report candidate identity is absent"))?;
+    let environment = core["environmentRef"]["value"]["identity"]
+        .as_str()
+        .ok_or_else(|| invalid_core("report environment identity is absent"))?;
+    validate_measurement_series(&core["measurements"], candidate, environment).map_err(|error| {
+        invalid_core("report measurements differ from the retained selection")
+            .with_context("cause", error.code().as_str())
+    })
 }
 
 fn validate_core_references(
     core: &Value,
-    validated_references: &[ValidatedSharedReference],
+    selection: &ParserPortfolioSelection,
 ) -> Result<(), VerificationError> {
-    for (field, expected_role) in [
-        ("candidateRef", "executable-projection"),
-        ("subjectRef", "source"),
-        ("mutationRef", "source"),
-        ("dependencyClosureRef", "dependency-closure"),
-        ("environmentRef", "environment"),
-    ] {
+    for (field, expected_role, proof) in selection.proofs() {
         let reference = core
             .get(field)
             .ok_or_else(|| invalid_core("report core reference is absent"))?;
-        let canonical = crate::contracts::jcs_canonicalize(reference)?;
-        let accepted = validated_references.iter().any(|validated| {
-            validated
-                .reference_key()
-                .is_some_and(|(key, role)| key == canonical && role == expected_role)
-        });
+        let canonical = reference_key(reference)?;
+        let accepted = proof
+            .reference_key()
+            .is_some_and(|(key, role)| key == canonical && role == expected_role);
         if !accepted {
             return Err(invalid_core(
                 "report core reference has no exact strict-reader proof",
             ));
         }
+    }
+    let (_, bytes) = selection
+        .candidate
+        .artifact()
+        .ok_or_else(|| invalid_core("candidate has no exact artifact proof"))?;
+    if ContentDigest::of_bytes(bytes) != selection.producer.executable_digest {
+        return Err(invalid_core(
+            "selected producer differs from the candidate proof",
+        ));
     }
     Ok(())
 }
@@ -253,7 +286,7 @@ fn validate_core_bindings(
     }
     let manual = manual_tasks[0];
     if manual["invocationAllowed"] != false
-        || !jcs_equal(&manual["input"]["reviewProcedureRef"], selected_procedure)?
+        || !reference_matches(&manual["input"]["reviewProcedureRef"], selected_procedure)?
     {
         return Err(foreign(
             "report core manual task differs from the selected review procedure",
@@ -415,21 +448,15 @@ fn validate_disposition(
     selected_procedure: &Value,
     expected_reviewer: &str,
 ) -> Result<Value, VerificationError> {
-    validate_selected_reference(
+    let selected_bytes = validate_selected_reference(
         input.reference,
         input.validated_reference,
         "review-disposition",
     )?;
-    let expected_byte_digest = input
-        .reference
-        .pointer("/value/digest")
-        .and_then(Value::as_str)
-        .ok_or_else(|| unsupported("disposition reference has no byte digest"))?;
-    let actual_byte_digest = format!("sha256:{:x}", Sha256::digest(input.bytes));
-    if actual_byte_digest != expected_byte_digest {
+    if input.bytes != selected_bytes {
         return Err(VerificationError::new(
             VerificationErrorCode::InvalidReportDigest,
-            "disposition bytes do not match their artifact digest",
+            "disposition bytes differ from the exact acquired payload",
         ));
     }
     let disposition = parse_strict_bounded_json(input.bytes)
@@ -455,31 +482,29 @@ fn validate_disposition(
     if disposition["reviewer"] != expected_reviewer {
         return Err(foreign("disposition names another reviewer"));
     }
-    if !jcs_equal(&disposition["procedureRef"], selected_procedure)? {
+    if !reference_matches(&disposition["procedureRef"], selected_procedure)? {
         return Err(foreign("disposition names another review procedure"));
     }
     Ok(disposition)
 }
 
-fn validate_selected_reference(
+fn validate_selected_reference<'a>(
     reference: &Value,
-    validated: &ValidatedSharedReference,
+    validated: &'a ValidatedSharedReference,
     expected_role: &str,
-) -> Result<(), VerificationError> {
-    let Some((canonical, role)) = validated.reference_key() else {
+) -> Result<&'a [u8], VerificationError> {
+    let Some((canonical, role, bytes)) = validated.artifact_proof() else {
         return Err(unsupported("shared reference is not an artifact reference"));
     };
     if role != expected_role {
         return Err(unsupported("shared reference has the wrong role"));
     }
-    let validated_value: Value = serde_json::from_slice(canonical)
-        .map_err(|_| unsupported("validated reference cannot be decoded"))?;
-    if !jcs_equal(reference, &validated_value)? {
+    if reference_key(reference)? != canonical {
         return Err(unsupported(
             "supplied reference differs from its strict-reader proof",
         ));
     }
-    Ok(())
+    Ok(bytes)
 }
 
 fn valid_jcs_digest(value: &str) -> bool {

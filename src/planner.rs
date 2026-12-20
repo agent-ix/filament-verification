@@ -6,13 +6,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, FixedOffset};
+use ix_trace_rs::implements;
 use serde_json::{Value, json};
 
 use crate::contracts::{
-    VerificationError, VerificationErrorCode, contract_version, jcs_canonicalize, jcs_equal,
-    validate_contract, validate_plan_value, validate_schema_definition,
+    VerificationError, VerificationErrorCode, contract_version, jcs_equal, validate_contract,
+    validate_plan_value, validate_schema_definition,
 };
-use crate::shared_reference::ValidatedSharedReference;
+use crate::shared_reference::{
+    ValidatedSharedReference, reference_key, validate_proof_consistency,
+};
 use crate::value::{arrays_field, field, object, optional_array, string_field};
 
 const FAULT_SAFETY_PREREQUISITES: [(&str, &str); 3] = [
@@ -44,6 +47,7 @@ pub fn build_verification_plan(
         .map(|value| parse_timestamp(value, "policy.validUntil").map(|until| as_of > until))
         .transpose()?
         .unwrap_or(false);
+    validate_proof_consistency(validated_references)?;
     let reference_index = validated_reference_index(validated_references);
     let properties = collect_properties(request, &reference_index)?;
     let inventory = normalized_inventory(&properties)?;
@@ -160,6 +164,7 @@ fn validate_property_input(
     }
 }
 
+#[implements("FR-015-AC-4")]
 fn validate_input_reference(
     input: &Value,
     field_name: &str,
@@ -167,7 +172,7 @@ fn validate_input_reference(
     validated_references: &BTreeMap<&[u8], &str>,
 ) -> Result<(), VerificationError> {
     let envelope = field(input, field_name, "property.input")?;
-    let canonical = jcs_canonicalize(envelope)?;
+    let canonical = reference_key(envelope)?;
     let Some(role) = validated_references.get(canonical.as_slice()) else {
         return Err(VerificationError::new(
             VerificationErrorCode::IdentityMismatch,

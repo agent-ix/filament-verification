@@ -11,7 +11,7 @@ relationships:
     type: depends_on
   - target: "ix://agent-ix/filament-verification/FR-016"
     type: depends_on
-  - target: "ix://agent-ix/filament-specification/FS05"
+  - target: "ix://agent-ix/filament-specification/FR-017"
     type: depends_on
 ---
 # FR-017: Retain Oracle Dependence Without Aggregation
@@ -49,9 +49,10 @@ without converting multiple contributions into a global assurance score.
 
 The assessor forms an undirected graph over contributions belonging to every
 unique result selected as the sole exact candidate for at least one obligation;
-ambiguous candidates do not enter the graph. It adds an edge for an
-exact-JCS-equal oracle reference, exact-JCS-equal observation reference, equal
-declared dependence group, or a derived-source pair. A result selected for more
+ambiguous candidates do not enter the graph. It adds an edge for equal typed
+oracle references, equal typed observation references, an equal declared
+dependence group, or a derived-source pair. Reference comparisons follow
+FR-016. A result selected for more
 than one obligation contributes each `(resultId, contributionId)` node once.
 Each connected component with at least two members emits exactly one
 `correlated-oracle` finding. A derived source must resolve uniquely anywhere in
@@ -64,7 +65,7 @@ of an independence claim.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-017-AC-1 | Every TechniqueResult carries an `oracleContributions` array of closed contribution objects. A `satisfied` or `violated` logical outcome requires at least one contribution; other outcomes may carry an empty array. Each contribution requires nonempty `contributionId`, exact `oracleRef` and `observationRef` envelopes, and `relation`. `shared` requires only a nonempty `dependenceGroupId`; `derived` requires only a closed exact `derivedFrom` pair of `resultId` and `contributionId`; `independent` and `unknown` admit neither conditional field. | Test (TC-033) |
-| FR-017-AC-2 | Before result matching or classification, the assessor requires every contribution envelope to match an opaque strict-reader output by exact JCS equality and exact `oracle` or `observation` role. Duplicate opaque validation values are idempotent. A missing validation output, wrong role, unsupported version, changed reference dimension, or extra contribution field refuses with the existing schema/shared-reference error rather than entering the dependence graph. | Test (TC-033) |
+| FR-017-AC-2 | Before result matching or classification, the assessor requires every contribution envelope to match an opaque strict-reader proof by full typed reference equality and exact `oracle` or `observation` role. Reordered features and identical repeated proofs preserve the match. A missing proof, wrong role, unsupported version, changed reference or extra contribution field refuses before the contribution enters the dependence graph. | Test |
 | FR-017-AC-3 | Contribution IDs are unique within each result. Every derived pair resolves to exactly one other supplied contribution, is not a self-reference, and the directed derived graph is acyclic. Duplicate IDs refuse as `duplicate_oracle_contribution_id`; absent, self, or cyclic sources refuse as `invalid_oracle_lineage` before any assessment is returned. | Test (TC-033) |
 | FR-017-AC-4 | Distinct technique or result identifiers do not establish independence. Contributions from uniquely selected results connected by an exact shared oracle, observation, declared group, or derived pair emit exactly one closed `correlated-oracle` finding per connected component, with at least two lexically sorted closed `(resultId, contributionId)` members and unique lexically sorted bases that name every edge basis present in that component. Ambiguous candidates do not enter the graph, and one result selected for multiple obligations contributes each member once. | Test (TC-033) |
 | FR-017-AC-5 | Relation `unknown`, a `shared` group represented by only one selected member, or a valid derived source outside the selected-result graph emits one closed `oracle-dependence-unknown` finding with the corresponding declared reason and makes no independence claim. | Test (TC-033) |
@@ -75,7 +76,7 @@ of an independence claim.
 
 | ID | Constraint | Type | Validation |
 |----|------------|------|------------|
-| FR-017-CON-1 | The assessor SHALL use the exact independently reviewed FS05 reference roles selected for oracle and observation artifacts. | Compatibility | Test (TC-033) |
+| FR-017-CON-1 | The assessor SHALL require the exact oracle and observation artifact roles selected by Specification FR-017 and checked by the local strict reader. | Compatibility | Test (TC-033) |
 | FR-017-CON-2 | The assessor SHALL label independence only as the declared relationship supported by the supplied exact references. | Claim boundary | Inspection (TC-033) |
 | FR-017-CON-3 | The assessor SHALL NOT claim undisclosed causal independence. | Claim boundary | Inspection (TC-033) |
 | FR-017-CON-4 | Lineage validation and dependence-component traversal SHALL be iterative and remain within NFR-005's input bounds. | Resource safety | Test (TC-033, TC-023) |
@@ -84,5 +85,5 @@ of an independence claim.
 
 - Exact obligation matching and independent result findings come from [FR-006](./FR-006-match-evidence-exactly.md) and [FR-007](./FR-007-preserve-result-findings.md).
 - Exact shared-reference consumption comes from [FR-016](./FR-016-read-shared-references-strictly.md).
-- The FS05 representation dependency is satisfied by the retained packet and the
-  independently qualified reader in FR-016/IT-002.
+- [Specification FR-017](ix://agent-ix/filament-specification/FR-017) selects the
+  oracle and observation artifact roles.

@@ -36,6 +36,10 @@ agreement, disagreement, execution failure, and reuse drift as distinct outcomes
    including Engineering Assurance interface/request/result identity, oracle and
    comparison executable digest, projection, expected relation, limitation,
    observations, and manifest identity.
+   Independently change the invocation's source revision, substitute the
+   retained executable bytes, or substitute a result from another exact
+   request. Repeat a valid proof lookup with reordered required features,
+   and then with one changed member.
 5. Make the Rust Engineering Assurance test producer return unavailable, refused,
    failed, timed-out, malformed-response, containment-failure, cancelled, and completed
    states. Assert that every non-completed state retains its exact closed category and

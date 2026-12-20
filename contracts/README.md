@@ -1,18 +1,11 @@
-# Private contract packet
+# E02 contract source
 
-`e02-draft-2.schema.json` is the authoritative definition of the five E02
-contracts. Its artifact envelopes resolve the retained shared-reference draft-2
-schema rather than restating that schema's fields. The `validate_contract`,
-wire-type, and RFC 8785 canonicalization boundary that compiles this schema
-now lives in public crate `filament-verification-contracts` (PLAT-861); this
-repository depends on it and re-exports it at `contracts`, so internal call
-sites are unchanged. This copy of `e02-draft-2.schema.json` is retained here
-because `src/qualification_oracle_execution.rs` and the acceptance tests embed
-it directly (`include_bytes!`/`include_str!`) rather than through the crate
-boundary. The only additional plan validation is for duplicate task IDs,
-unknown dependency references, and dependency cycles, which require
-cross-record graph checks. This is the accepted private versioned interface for
-cross-repository Rust consumers, not a public normative schema.
+Verification uses the public `filament-verification-contracts` package for
+E02 wire types, constants, offline schema validation, and exact schema bytes.
+Contracts resolves the current shared-reference schema through the public
+Specification library. The E02 selector remains `filament-verification/e02-draft-2`.
+Plan validation also checks duplicate task IDs, unknown dependency references,
+and dependency cycles that require cross-record graph checks.
 
 The same schema owns the internal `QualificationProfile` definition used by the
 Rust production-qualification planner. It is not a sixth public E02 root contract.
@@ -64,21 +57,16 @@ stores no evidence, invents no catalog method, and emits no qualification dispos
 unclassified property can be represented. When present it must be non-empty;
 the planner emits `unknown` when it was omitted.
 
-The shared-reference reader consumes Rust wire types (`wire_v1`, `wire_v2`) and schema
-validation derived from the retained `shared-reference-1-draft.schema.json` and
-`shared-reference-2-draft/schema.json` files. Both schemas, all fourteen amendment
-fixtures, and their `typify` codegen live in public
-crate `filament-verification-contracts` (PLAT-861, VER-50); this repository holds no copy
-of any of it and re-exports the module unchanged at `contracts::shared_reference`.
-Version 2 is selected only for artifact and semantic envelopes; version 1 is retained
-only for source-map and migration envelopes. Runtime validation compiles the complete
-schemas, then applies authority, identity, byte-digest, JCS, feature-set, source-map,
-and explicit-migration checks. No unknown version or kind falls through to another
-decoder.
+Contracts validates the current `ix.shared-reference/2-draft` artifact and
+semantic envelopes and the eight-member `ix.artifact-ref/3-draft`. Verification
+checks raw JSON for duplicate decoded keys before version dispatch. It uses the
+Contract Model's typed values to compare the selected metadata, feature set, role
+and wire, then binds the locally acquired bytes. Repeated observations of one
+kind, authority and identity must agree on wire and bytes.
 
 The planner accepts reference-bearing property inputs only when the caller also
 supplies the matching opaque value returned by the strict shared-reference
-reader. Matching uses exact RFC 8785 JCS bytes and the artifact's selected role.
+reader. Matching uses full typed reference equality and the artifact's selected role.
 Evidence assessment applies that same rule to every result oracle and
 observation reference. Evaluated results retain at least one closed oracle
 contribution with an explicit dependence relation; other results may carry an
@@ -95,7 +83,8 @@ qualified `native-producer` work within both limits receives a closed runner
 request; manual and all other work retain `runnerRequest: null` and
 `invocationAllowed: false`.
 
-`cargo run --locked --bin validate-fixtures` discovers every JSON file in `fixtures/`, validates
-each complete fixture with a schema definition, and validates every embedded or
-adapted instance of the five public contracts. An unhandled new fixture fails
-the check.
+`cargo run --locked --bin validate-fixtures` discovers every JSON file in `fixtures/`.
+It validates current records through their public contract paths and reports the
+expected historical refusal and regeneration owner for the saved portfolio,
+results and Quoin catalog. An unrelated validation error or an unhandled fixture
+fails the check.

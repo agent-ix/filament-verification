@@ -15,9 +15,9 @@ relationships:
 
 ## Statement
 
-The compatibility slice SHALL maintain one authoritative definition of each
-public contract in `contracts/e02-draft-2.schema.json`, with shared-reference
-shapes resolved from the retained shared-reference schema.
+The compatibility slice SHALL consume the authoritative E02 definitions
+published by Verification Contracts. Contracts resolves the current
+shared-reference shapes from Specification.
 
 ## Scope
 
@@ -49,7 +49,7 @@ handler, and CI executes fixture validation separately.
 |----|----------|--------------|
 | NFR-002-AC-1 | Runtime contract validators and exported vocabularies derive from the single versioned JSON Schema packet. | Inspection (TC-003) |
 | NFR-002-AC-2 | Every discovered direct-child JSON fixture executes a registered schema-validation handler. | Test (TC-005, TC-006) |
-| NFR-002-AC-3 | The E02 schema and generated runtime resolve shared artifact envelopes from the exact retained shared-reference schema instead of restating its fields. | Test (TC-028) |
+| NFR-002-AC-3 | The E02 schema and generated runtime resolve shared artifact envelopes from the exact current public shared-reference schema. | Test (TC-028) |
 
 ## Dependencies
 

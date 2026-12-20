@@ -62,10 +62,12 @@ relationships:
 ## Decision Boundary
 
 This profile covers one candidate revision of the private bounded compatibility
-slice, including the bounded VP04 native process adapter. It consumes the
-accepted retained FS02/FS05 identity seam without replacing it, and does not
-authorize public publication or qualify any represented external verification
-tool.
+slice, including the bounded VP04 native process adapter. The slice consumes
+Specification's current `ix.shared-reference/2-draft` envelope and
+`ix.artifact-ref/3-draft` value through Contracts and binds evidence with the
+strict reader in [FR-016](../functional/FR-016-read-shared-references-strictly.md).
+Evidence covered by this profile remains private. External verification tools
+require their own qualification.
 
 ## Impact Scenarios
 

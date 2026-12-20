@@ -37,8 +37,8 @@ cargo build --locked
 
 ## The five contracts
 
-All five are defined in [`contracts/e02-draft-2.schema.json`](contracts/e02-draft-2.schema.json)
-and validated through the public `filament-verification-contracts` crate.
+The public `filament-verification-contracts` crate defines and validates all
+five E02 contracts. [E02 schema](https://github.com/agent-ix/filament-verification-contracts/blob/v0.3.1/contracts/e02-draft-2.schema.json)
 
 | Contract | What it says |
 |---|---|
@@ -90,15 +90,16 @@ let plan = build_verification_plan(&request, &references)?;
 let assessment = assess_evidence(&packet, &references)?;
 ```
 
-[`fixtures/portfolio.json`](fixtures/portfolio.json) holds a complete plan
-request in its `planRequest` member.
+The saved portfolio, results and Quoin catalog export retain their historical
+reference shapes. `validate-fixtures` reports their current-schema refusals
+and identifies the producer that can regenerate each record.
 
-The command-line tools run the checked-in fixtures:
+Pass producer-generated records to the current command-line routes:
 
 ```sh
-cargo run --locked --bin validate-fixtures      # every fixture against the schema
-cargo run --locked --bin render-fixtures        # the retained evidence packet
-cargo run --locked --bin run-bounded-portfolio -- "$(git rev-parse HEAD)" 2026-09-08T02:00:00Z
+cargo run --locked --bin validate-fixtures
+cargo run --locked --bin render-fixtures -- current-portfolio.json current-results.json
+cargo run --locked --bin run-bounded-portfolio -- "$(git rev-parse HEAD)" 2026-09-08T02:00:00Z current-quoin-catalog.json
 ```
 
 `run-bounded-portfolio` checks catalog field parity keyed by `techniqueId` and

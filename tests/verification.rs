@@ -12,9 +12,9 @@ use filament_verification::bounded_portfolio::{
 };
 use filament_verification::catalog::{adapt_quoin_advice, adapt_quoin_catalog};
 use filament_verification::contracts::{
-    MAX_ARRAY_ITEMS, MAX_JSON_BYTES, MAX_JSON_DEPTH, VerificationError, VerificationErrorCode,
-    contract_version, input_kinds, jcs_canonicalize, jcs_equal, jcs_sha256, parse_bounded_json,
-    validate_contract, validate_plan_value, validate_resource_envelope,
+    E02_SCHEMA_BYTES, MAX_ARRAY_ITEMS, MAX_JSON_BYTES, MAX_JSON_DEPTH, VerificationError,
+    VerificationErrorCode, contract_version, input_kinds, jcs_canonicalize, jcs_equal, jcs_sha256,
+    parse_bounded_json, validate_contract, validate_plan_value, validate_resource_envelope,
 };
 use filament_verification::evidence::{assess_evidence, findings_for, scope_differences};
 use filament_verification::fixtures::{
@@ -28,9 +28,17 @@ use filament_verification::shared_reference::{
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
+#[path = "support/current_reference.rs"]
+mod current_reference;
+use current_reference::current_specimen;
+
 type ScopeMutation = (&'static str, fn(&mut Value));
 
 fn fixture(name: &str) -> Value {
+    current_specimen(archived_fixture(name))
+}
+
+fn archived_fixture(name: &str) -> Value {
     let text = match name {
         "portfolio.json" => include_str!("../fixtures/portfolio.json"),
         "results.json" => include_str!("../fixtures/results.json"),
@@ -93,25 +101,20 @@ fn validated_fixture_references(
                 .as_str()
                 .expect("fixture artifact identity")
                 .to_owned();
+            let reference: filament_verification::shared_reference::ArtifactRef =
+                serde_json::from_value(value.clone()).expect("current artifact reference");
+            if let Some(profile) = &reference.semantic_profile {
+                support
+                    .semantic_profile_versions
+                    .entry(profile.identity.clone())
+                    .or_default()
+                    .insert(profile.version.clone());
+            }
+            support
+                .features
+                .extend(reference.required_features.iter().cloned());
             ArtifactExpectation {
-                ref_version: value["refVersion"]
-                    .as_str()
-                    .expect("ref version")
-                    .to_owned(),
-                kind: value["kind"].as_str().expect("artifact kind").to_owned(),
-                authority: value["authority"].as_str().expect("authority").to_owned(),
-                identity: identity.clone(),
-                revision_namespace: value["revision"]["namespace"]
-                    .as_str()
-                    .expect("revision namespace")
-                    .to_owned(),
-                revision_value: value["revision"]["value"]
-                    .as_str()
-                    .expect("revision value")
-                    .to_owned(),
-                digest: value["digest"].as_str().expect("digest").to_owned(),
-                wire_identity,
-                wire_version,
+                reference,
                 bytes: Some(identity.into_bytes()),
             }
         })
@@ -262,13 +265,45 @@ fn tc_002_refuses_unknown_e02_contract_version_without_fallback() {
 fn tc_046_freezes_e02_accepted_interface_identity() {
     let decision = include_str!("../docs/interface-decision.md");
     for required in [
-        "accepted private cross-repository Rust interface",
-        "`agent-ix/filament-verification`",
+        "Current public schema source",
+        "`agent-ix/filament-verification-contracts`",
         "`filament-verification/e02-draft-2`",
-        "exact private cross-repository Rust use",
+        "`agent-ix/filament-specification`",
     ] {
         assert!(decision.contains(required), "missing {required}");
     }
+}
+
+#[trace("TC-046", "FR-001-AC-6")]
+#[test]
+fn tc_046_validates_current_reference_fields_through_the_public_e02_route() {
+    let result = fixture("results.json")["results"][0].clone();
+    let reference = &result["subjectRefs"][0]["value"];
+    assert_eq!(reference.get("language"), Some(&Value::Null));
+    assert_eq!(reference.get("semanticProfile"), Some(&Value::Null));
+    assert_eq!(reference.get("requiredFeatures"), Some(&json!([])));
+    validate_contract(result.clone()).expect("explicit nulls and empty feature set");
+    for field in ["language", "semanticProfile", "requiredFeatures"] {
+        let mut omitted = result.clone();
+        omitted["subjectRefs"][0]["value"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert_eq!(
+            validate_contract(omitted).expect_err(field).code(),
+            VerificationErrorCode::SchemaViolation
+        );
+    }
+    let mut retired = result;
+    let historical = archived_fixture("results.json");
+    retired["subjectRefs"][0] = historical["results"][0]["subjectRefs"][0].clone();
+    assert_eq!(retired["contractVersion"], contract_version());
+    assert_eq!(
+        validate_contract(retired)
+            .expect_err("historical reference shape")
+            .code(),
+        VerificationErrorCode::SchemaViolation
+    );
 }
 
 #[trace("TC-046", "FR-028-AC-3")]
@@ -276,6 +311,26 @@ fn tc_046_freezes_e02_accepted_interface_identity() {
 fn tc_046_refuses_lossy_cross_repository_result_projections() {
     let result = fixture("results.json")["results"][0].clone();
     validate_contract(result.clone()).expect("complete result must validate");
+
+    for (old_field, value) in [
+        ("/provenance/sourceRevision", json!("parser-r1")),
+        ("/nativeArtifacts/0/digest", json!("sha256:historical")),
+    ] {
+        let mut retired = result.clone();
+        let (record, key) = old_field.rsplit_once('/').expect("old field path");
+        retired
+            .pointer_mut(record)
+            .expect("record")
+            .as_object_mut()
+            .expect("object")
+            .insert(key.into(), value);
+        assert_eq!(
+            validate_contract(retired)
+                .expect_err("old field refuses")
+                .code(),
+            VerificationErrorCode::SchemaViolation
+        );
+    }
 
     for field in [
         "execution",
@@ -366,7 +421,7 @@ fn tc_004_rejects_invalid_plan_graphs() {
     );
 }
 
-#[trace("TC-005", "FR-003-AC-1", "NFR-002-AC-2")]
+#[trace("TC-005", "FR-003-AC-1", "FR-003-AC-4", "NFR-002-AC-2")]
 #[trace("StR-001-VC-3")]
 #[test]
 fn tc_005_executes_the_schema_against_every_fixture() {
@@ -384,7 +439,48 @@ fn tc_005_executes_the_schema_against_every_fixture() {
             "results.json"
         ]
     );
-    assert!(summary.iter().map(|item| item.contracts).sum::<usize>() > 0);
+    assert!(summary.iter().all(|item| item.contracts == 0));
+    assert_eq!(
+        summary
+            .iter()
+            .filter(|item| item.regenerate_from.is_some())
+            .map(|item| item.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "portfolio.json",
+            "quoin-catalog-export.json",
+            "results.json"
+        ],
+    );
+    let temporary = tempfile::tempdir().expect("isolated malformed historical fixture");
+    let mut mixed = archived_fixture("portfolio.json");
+    mixed["planRequest"]["policy"]
+        .as_object_mut()
+        .unwrap()
+        .remove("policyId");
+    let path = temporary.path().join("portfolio.json");
+    let bytes = serde_json::to_vec(&mixed).expect("mixed failure input");
+    fs::write(&path, &bytes).expect("write mixed failure input");
+    let failure = validate_all_fixtures(temporary.path()).expect_err("unrelated missing policyId");
+    assert!(failure.to_string().contains("policyId"), "{failure}");
+    assert_eq!(fs::read(&path).expect("saved bytes"), bytes);
+}
+
+#[trace("TC-005", "FR-003-AC-4")]
+#[test]
+fn tc_005_preserves_catalog_semantic_refusal_amid_historical_references() {
+    let temporary = tempfile::tempdir().expect("historical catalog fixture");
+    let mut mixed = archived_fixture("quoin-catalog-export.json");
+    let methods = mixed["catalog"]["methods"]
+        .as_array_mut()
+        .expect("catalog methods");
+    methods[1]["id"] = methods[0]["id"].clone();
+    let path = temporary.path().join("quoin-catalog-export.json");
+    let saved = serde_json::to_vec(&mixed).expect("archived bytes");
+    fs::write(&path, &saved).expect("write archive");
+    let error = validate_all_fixtures(temporary.path()).expect_err("duplicate method ID");
+    assert_eq!(error.code(), VerificationErrorCode::DuplicateTechniqueId);
+    assert_eq!(fs::read(path).expect("archived bytes"), saved);
 }
 
 #[trace("TC-006", "FR-003-AC-2", "FR-003-AC-3", "NFR-002-AC-2")]
@@ -1115,6 +1211,32 @@ fn tc_028_preserves_closed_role_inputs_and_requires_strict_reader_outputs() {
     assert_invalid_role_inputs_are_refused(request, &references);
 }
 
+#[trace("FR-015-AC-4")]
+#[test]
+fn planner_matches_reordered_feature_sets_against_the_same_proof() {
+    let mut request = fixture("portfolio.json")["planRequest"].clone();
+    let property_index = request["properties"]
+        .as_array()
+        .expect("properties")
+        .iter()
+        .position(|property| property["input"]["kind"] == "trace")
+        .expect("trace property");
+    let reference = &mut request["properties"][property_index]["input"]["traceRef"]["value"];
+    reference["semanticProfile"] = json!({"identity": "vp04-test", "version": "1"});
+    reference["requiredFeatures"] = json!(["a", "b"]);
+    let proofs = validated_fixture_references(&request).expect("selected proofs");
+    let features = format!("/properties/{property_index}/input/traceRef/value/requiredFeatures");
+    *request.pointer_mut(&features).expect("required features") = json!(["b", "a"]);
+    build_plan_from_validated(&request, &proofs).expect("matches the same feature set");
+    *request.pointer_mut(&features).expect("required features") = json!(["a"]);
+    assert_eq!(
+        build_plan_from_validated(&request, &proofs)
+            .expect_err("changed feature set")
+            .code(),
+        VerificationErrorCode::IdentityMismatch,
+    );
+}
+
 fn assert_role_inputs_round_trip(request: &Value, references: &[ValidatedSharedReference]) {
     let plan = build_plan_from_validated(request, references).expect("role-correct plan");
     let tasks = plan["tasks"].as_array().expect("plan tasks");
@@ -1141,8 +1263,7 @@ fn assert_role_inputs_round_trip(request: &Value, references: &[ValidatedSharedR
 }
 
 fn assert_shared_definition_is_external() {
-    let schema: Value = serde_json::from_str(include_str!("../contracts/e02-draft-2.schema.json"))
-        .expect("authoritative schema");
+    let schema: Value = serde_json::from_slice(E02_SCHEMA_BYTES).expect("authoritative schema");
     assert!(schema["$defs"].get("ArtifactRef").is_none());
     assert_eq!(
         schema.pointer("/$defs/SharedArtifactEnvelope/properties/value/$ref"),
@@ -1618,18 +1739,21 @@ fn tc_012_rejects_every_evidence_binding_mismatch() {
     let packet = fixture("results.json");
     let property = &packet["inventory"][0];
     let result = &packet["results"][0];
-    assert_eq!(scope_differences(property, result).expect("scope comparison"), [] as [&str; 0]);
+    assert_eq!(
+        scope_differences(property, result).expect("scope comparison"),
+        [] as [&str; 0]
+    );
     let mutations: [ScopeMutation; 14] = [
         ("techniqueId", |v| v["techniqueId"] = json!("other")),
         ("propertyRef", |v| {
-            v["propertyRef"]["revision"] = json!("other");
+            v["propertyRef"]["value"]["identity"] = json!("other");
         }),
         ("subjectRefs", |v| {
-            v["subjectRefs"][0]["revision"] = json!("other");
+            v["subjectRefs"][0]["value"]["identity"] = json!("other");
         }),
         ("profile", |v| v["profile"] = json!("other")),
         ("bindingRefs", |v| {
-            v["bindingRefs"][0]["revision"] = json!("other");
+            v["bindingRefs"][0]["value"]["identity"] = json!("other");
         }),
         ("dependencyClosure", |v| {
             v["dependencyClosure"] = json!("other");
@@ -1639,7 +1763,9 @@ fn tc_012_rejects_every_evidence_binding_mismatch() {
         }),
         ("planId", |v| v["planId"] = json!("other")),
         ("taskId", |v| v["taskId"] = json!("other")),
-        ("runRef", |v| v["runRef"]["revision"] = json!("other")),
+        ("runRef", |v| {
+            v["runRef"]["value"]["identity"] = json!("other");
+        }),
         ("producer", |v| v["provenance"]["producer"] = json!("other")),
         ("producerVersion", |v| {
             v["provenance"]["producerVersion"] = json!("other");
@@ -1765,6 +1891,28 @@ fn one_result_packet() -> Value {
         "inventory": [source["inventory"][0].clone()],
         "results": [source["results"][0].clone()],
     })
+}
+
+#[trace("FR-006-AC-6")]
+#[test]
+fn evidence_matches_feature_sets_and_respects_subject_sequence_order() {
+    let mut packet = one_result_packet();
+    packet["asOf"] = json!("2026-09-08T00:00:00Z");
+    let mut subject = packet["inventory"][0]["subjectRefs"][0].clone();
+    subject["value"]["semanticProfile"] = json!({"identity": "vp04-test", "version": "1"});
+    subject["value"]["requiredFeatures"] = json!(["a", "b"]);
+    let mut another = subject.clone();
+    another["value"]["identity"] = json!("subject:another");
+    packet["inventory"][0]["subjectRefs"] = json!([subject, another]);
+    subject["value"]["requiredFeatures"] = json!(["b", "a"]);
+    packet["results"][0]["subjectRefs"] = json!([subject, another]);
+    assert_eq!(assessment_status(&packet), "supported");
+
+    packet["results"][0]["subjectRefs"][0]["value"]["requiredFeatures"] = json!(["a"]);
+    assert_ne!(assessment_status(&packet), "supported");
+
+    packet["results"][0]["subjectRefs"] = json!([another, subject]);
+    assert_ne!(assessment_status(&packet), "supported");
 }
 
 fn assessment_status(packet: &Value) -> Value {
@@ -2057,9 +2205,11 @@ fn tc_033_requires_exact_strict_reader_outputs() {
     let mutations: [ScopeMutation; 6] = [
         ("authority", |v| v["authority"] = json!("other")),
         ("identity", |v| v["identity"] = json!("other")),
-        ("revision", |v| v["revision"]["value"] = json!("other")),
-        ("digest", |v| {
-            v["digest"] = json!(format!("sha256:{}", "0".repeat(64)));
+        ("language", |v| {
+            v["language"] = json!({"identity": "other", "edition": "1"});
+        }),
+        ("required features", |v| {
+            v["requiredFeatures"] = json!(["other"]);
         }),
         ("wire identity", |v| v["wire"]["identity"] = json!("other")),
         ("wire version", |v| v["wire"]["version"] = json!("other")),
@@ -2337,7 +2487,7 @@ fn assert_dependence_permutation_invariance(packet: &Value, report: &Value) {
         validate_fixture_result_references(&permuted).expect("strict references");
     permuted_references.reverse();
     assert_eq!(
-        jcs_canonicalize(&report).expect("baseline JCS"),
+        jcs_canonicalize(report).expect("baseline JCS"),
         jcs_canonicalize(
             &assess_evidence(&permuted, &permuted_references).expect("permuted assessment")
         )

@@ -39,7 +39,6 @@ use filament_verification::shared_reference::{
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 const FIXTURE_REVISION: &str = "qualification-oracle-fixture-r1";
@@ -73,11 +72,7 @@ struct Scenario {
     response: Value,
 }
 
-fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
-}
-
-fn artifact_with_revision(kind: &str, identity: &str, revision: &str, bytes: &[u8]) -> Value {
+fn artifact(kind: &str, identity: &str, _bytes: &[u8]) -> Value {
     json!({
         "wireVersion": "ix.shared-reference/2-draft",
         "kind": "artifact",
@@ -86,18 +81,15 @@ fn artifact_with_revision(kind: &str, identity: &str, revision: &str, bytes: &[u
             "kind": kind,
             "authority": "qualification.agent-ix.local",
             "identity": identity,
-            "revision": {"namespace": "qualification-oracle", "value": revision},
-            "digest": digest(bytes),
+            "language": null,
+            "semanticProfile": null,
+            "requiredFeatures": [],
             "wire": {
                 "identity": "filament-verification.qualification-oracle-fixture/v1",
                 "version": "1"
             }
         }
     })
-}
-
-fn artifact(kind: &str, identity: &str, bytes: &[u8]) -> Value {
-    artifact_with_revision(kind, identity, "r1", bytes)
 }
 
 fn reference(kind: &str, identity: &str) -> Value {
@@ -134,6 +126,11 @@ fn proofs(value: &Value, retained: &BTreeMap<String, Vec<u8>>) -> Vec<ValidatedS
             "filament-verification.qualification-oracle-fixture/v1".to_owned(),
             BTreeSet::from(["1".to_owned()]),
         )]),
+        semantic_profile_versions: BTreeMap::from([(
+            "oracle-test-profile".into(),
+            BTreeSet::from(["1".into()]),
+        )]),
+        features: BTreeSet::from(["a".into(), "b".into(), "c".into()]),
         ..ReferenceSupport::default()
     });
     envelopes
@@ -149,27 +146,8 @@ fn proofs(value: &Value, retained: &BTreeMap<String, Vec<u8>>) -> Vec<ValidatedS
                 .read(
                     &serde_json::to_vec(envelope).expect("reference JSON"),
                     &ReferenceExpectation::Artifact(ArtifactExpectation {
-                        ref_version: value["refVersion"].as_str().expect("refVersion").into(),
-                        kind: value["kind"].as_str().expect("kind").into(),
-                        authority: value["authority"].as_str().expect("authority").into(),
-                        identity: identity.into(),
-                        revision_namespace: value["revision"]["namespace"]
-                            .as_str()
-                            .expect("revision namespace")
-                            .into(),
-                        revision_value: value["revision"]["value"]
-                            .as_str()
-                            .expect("revision value")
-                            .into(),
-                        digest: value["digest"].as_str().expect("digest").into(),
-                        wire_identity: value["wire"]["identity"]
-                            .as_str()
-                            .expect("wire identity")
-                            .into(),
-                        wire_version: value["wire"]["version"]
-                            .as_str()
-                            .expect("wire version")
-                            .into(),
+                        reference: serde_json::from_value(value.clone())
+                            .expect("current artifact reference"),
                         bytes: Some(bytes),
                     }),
                 )
@@ -514,15 +492,21 @@ fn comparison_response(candidate_ref: &Value, oracle_ref: &Value, outcome: &str)
 }
 
 fn binding(executable_bytes: &[u8], request_bytes: &[u8]) -> Value {
+    let mut executable = artifact(
+        "executable-projection",
+        "executable:oracle",
+        executable_bytes,
+    );
+    executable["value"]["semanticProfile"] =
+        json!({"identity": "oracle-test-profile", "version": "1"});
+    executable["value"]["requiredFeatures"] = json!(["a", "b"]);
     json!({
         "bindingId": "binding-ea", "guaranteeId": "syntax-outcome",
         "oracleRef": reference("oracle", "oracle:ea"),
-        "executableRef": artifact_with_revision(
-            "executable-projection", "executable:oracle", FIXTURE_REVISION, executable_bytes
-        ),
+        "executableRef": executable,
         "comparisonProcedureRef": reference("review-procedure", "comparison:ea"),
-        "comparisonExecutableRef": artifact_with_revision(
-            "executable-projection", "executable:comparison", FIXTURE_REVISION, executable_bytes
+        "comparisonExecutableRef": artifact(
+            "executable-projection", "executable:comparison", executable_bytes
         ),
         "inputProjection": {"mode": "ordered-batch", "entryIds": ["malformed", "valid"]},
         "expectedRelation": {
@@ -580,7 +564,8 @@ impl Scenario {
             }
         };
         let request = request(root.path(), operation, mode, &response);
-        let request_bytes = jcs_canonicalize(&request).expect("canonical request");
+        let request_bytes = serde_json_canonicalizer::to_vec(&request)
+            .expect("Engineering Assurance canonical request bytes");
         let executable_bytes = fs::read(fixture_executable()).expect("fixture bytes");
         let manifest_source = manifest_value(&profile, &corpus, &executable_bytes, &request_bytes);
         retained.extend([
@@ -852,7 +837,7 @@ fn tc_041_binds_only_the_exact_disagreement_procedure_without_a_disposition() {
 }
 
 #[test]
-#[trace("TC-041", "FR-024-AC-3", "FR-024-AC-4")]
+#[trace("TC-041", "FR-024-AC-3", "FR-024-AC-4", "FR-024-AC-5")]
 fn tc_041_tc_126_refuse_request_identity_drift() {
     let executor = ProducerExecutor::new(1).expect("one execution slot");
     let exact = Scenario::new(Operation::Oracle, ProducerMode::Completed, "agreed");
@@ -880,10 +865,94 @@ fn tc_041_tc_126_refuse_request_identity_drift() {
         error.code(),
         VerificationErrorCode::InvalidQualificationOracleBinding
     );
+
+    let mut foreign_revision = exact.request.clone();
+    foreign_revision.producer.source_revision = "fixture:foreign-source".into();
+    let evidence = QualificationExecutionEvidence {
+        request: &foreign_revision,
+        ..evidence
+    };
+    assert_eq!(
+        record_qualification_oracle_execution(&evidence, &changed_result)
+            .expect_err("source revision differs from the frozen invocation")
+            .code(),
+        VerificationErrorCode::InvalidQualificationOracleBinding,
+    );
 }
 
 #[test]
-#[trace("TC-041", "FR-024-AC-3", "FR-024-AC-4")]
+#[trace("TC-041", "FR-024-AC-5")]
+fn tc_041_compares_executable_features_and_bytes_before_contribution() {
+    let executor = ProducerExecutor::new(1).expect("one execution slot");
+    let exact = Scenario::new(Operation::Oracle, ProducerMode::Completed, "agreed");
+    let cancellation = CancellationToken::new(exact.request.cancellation.clone());
+    let result = execute_qualification_oracle(&executor, &exact.request, &cancellation)
+        .expect("exact result");
+    let result_bytes = result.canonical_bytes().expect("result bytes");
+    let result_ref = artifact("run-artifact", "result:exact", &result_bytes);
+    let mut offered = json!({
+        "profile": exact.profile.profile(), "corpus": exact.corpus.manifest(),
+        "manifest": exact.manifest.manifest(), "response": exact.response, "resultRef": result_ref,
+    });
+    let feature_path = "/manifest/bindings/0/executableRef/value/requiredFeatures";
+    *offered
+        .pointer_mut(feature_path)
+        .expect("executable features") = json!(["b", "a"]);
+    let mut retained = exact.retained.clone();
+    retained.insert("result:exact".into(), result_bytes);
+    let binding = |validated: &[ValidatedSharedReference]| {
+        record_qualification_oracle_execution(
+            &QualificationExecutionEvidence {
+                manifest: &exact.manifest,
+                binding_id: "binding-ea",
+                profile: &exact.profile,
+                corpus: &exact.corpus,
+                request: &exact.request,
+                result_ref: &result_ref,
+                validated_references: validated,
+            },
+            &result,
+        )
+    };
+    let accepted = binding(&proofs(&offered, &retained)).expect("same executable feature set");
+    assert_eq!(
+        serde_json::to_value(accepted).expect("execution record")["state"]["kind"],
+        "completed"
+    );
+    let mut changed_feature = offered.clone();
+    *changed_feature
+        .pointer_mut(feature_path)
+        .expect("executable features") = json!(["b", "c"]);
+    let changed_feature =
+        binding(&proofs(&changed_feature, &retained)).expect_err("changed feature membership");
+    assert_eq!(
+        changed_feature.code(),
+        VerificationErrorCode::InvalidQualificationOracleBinding
+    );
+    assert!(
+        changed_feature
+            .to_string()
+            .contains("exact retained strict-reader proof")
+    );
+    retained.insert(
+        "executable:oracle".into(),
+        b"substituted executable".to_vec(),
+    );
+    let wrong_bytes = binding(&proofs(&offered, &retained))
+        .expect_err("same executable reference with different bytes");
+    assert_eq!(
+        wrong_bytes.code(),
+        VerificationErrorCode::InvalidQualificationOracleBinding
+    );
+    assert!(
+        wrong_bytes
+            .to_string()
+            .contains("different retained executable")
+    );
+}
+
+#[test]
+#[trace("TC-041", "FR-024-AC-3", "FR-024-AC-4", "FR-024-AC-5")]
 fn tc_041_tc_126_refuse_result_and_retained_observation_drift() {
     let executor = ProducerExecutor::new(1).expect("one execution slot");
     let exact = Scenario::new(Operation::Oracle, ProducerMode::Completed, "agreed");

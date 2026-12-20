@@ -15,7 +15,9 @@ use crate::contracts::{
 };
 use crate::qualification_corpus::FrozenQualificationCorpus;
 use crate::qualification_profile::FrozenQualificationProfile;
-use crate::shared_reference::ValidatedSharedReference;
+use crate::shared_reference::{
+    ValidatedSharedReference, reference_key, validate_proof_consistency,
+};
 
 /// One owned guarantee for which no executable oracle is available.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -117,6 +119,7 @@ pub fn qualify_oracle_manifest(
         ));
     }
 
+    validate_proof_consistency(validated_references)?;
     let proof_index = validated_references
         .iter()
         .filter_map(ValidatedSharedReference::reference_key)
@@ -232,7 +235,7 @@ fn validate_bindings(
             &error.to_string(),
         )
     })?;
-    let candidate = jcs_canonicalize(&profile_value["candidateRef"])?;
+    let candidate = reference_key(&profile_value["candidateRef"])?;
     let identities = bindings
         .iter()
         .map(binding_identities)
@@ -402,10 +405,10 @@ fn repeated(counts: &BTreeMap<&[u8], usize>, identity: &[u8]) -> bool {
 
 fn binding_identities(binding: &Value) -> Result<BindingIdentities, VerificationError> {
     Ok(BindingIdentities {
-        oracle: jcs_canonicalize(&binding["oracleRef"])?,
-        executable: jcs_canonicalize(&binding["executableRef"])?,
-        comparison_procedure: jcs_canonicalize(&binding["comparisonProcedureRef"])?,
-        comparison_executable: jcs_canonicalize(&binding["comparisonExecutableRef"])?,
+        oracle: reference_key(&binding["oracleRef"])?,
+        executable: reference_key(&binding["executableRef"])?,
+        comparison_procedure: reference_key(&binding["comparisonProcedureRef"])?,
+        comparison_executable: reference_key(&binding["comparisonExecutableRef"])?,
     })
 }
 
@@ -415,7 +418,7 @@ fn canonical_reference_set(
 ) -> Result<BTreeSet<Vec<u8>>, VerificationError> {
     array_value(value, field)?
         .iter()
-        .map(jcs_canonicalize)
+        .map(reference_key)
         .collect()
 }
 
@@ -425,7 +428,7 @@ fn require_reference(
     expected_role: &str,
     proofs: &ProofIndex<'_>,
 ) -> Result<(), VerificationError> {
-    let canonical = jcs_canonicalize(reference)?;
+    let canonical = reference_key(reference)?;
     let Some(actual_role) = proofs.get(canonical.as_slice()) else {
         return Err(invalid_binding(
             "oracle binding reference was not accepted by the strict reader",

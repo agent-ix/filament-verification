@@ -12,6 +12,11 @@ allow = [
   "Unicode-3.0",
   "Zlib",
 ]
+
+[[licenses.exceptions]]
+crate = "ar_archive_writer"
+allow = ["Apache-2.0 WITH LLVM-exception"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
@@ -20,14 +25,15 @@ wildcards = "deny"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Exact candidate source required for the EA #34 downstream-consumer gate. Replace the
-# revision after provider promotion; unknown Git sources remain denied.
-# quire-verification-contracts is the public E02 contracts boundary extracted from this
-# crate (PLAT-861); filament-analyze supplies the analyze-method-contract type; ix-trace-rs
-# is the de-vendored tracing dependency (PLAT-853).
 allow-git = [
     "https://github.com/agent-ix/engineering-assurance",
-    "https://github.com/agent-ix/ix-trace-rs",
     "https://github.com/agent-ix/filament-analyze",
+    "https://github.com/agent-ix/filament-canonical",
+    "https://github.com/agent-ix/filament-contract-ir",
+    "https://github.com/agent-ix/filament-exact",
+    "https://github.com/agent-ix/filament-semantic-value",
+    "https://github.com/agent-ix/filament-specification",
     "https://github.com/agent-ix/filament-verification-contracts",
+    "https://github.com/agent-ix/filament-walk",
+    "https://github.com/agent-ix/ix-trace-rs",
 ]

@@ -1,5 +1,14 @@
 # E02 accepted cross-repository verification interface
 
+## Current public schema source
+
+`agent-ix/filament-verification-contracts` supplies the public
+`filament-verification/e02-draft-2` boundary. It resolves the current
+shared-reference schema from `agent-ix/filament-specification` using the
+existing envelope and artifact selectors. Verification owns strict intake
+and binds references to exact local evidence. The original decision below
+records the historical private interface and its acceptance context.
+
 Status: accepted private cross-repository Rust interface, 2026-09-14. The accepted
 owner is `agent-ix/filament-verification`; the frozen schema and strict-reader
 interface is `filament-verification/e02-draft-2`. This acceptance

@@ -11,6 +11,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use engineering_assurance::producer_execution::{ContentDigest, ProducerDescriptor};
+use ix_trace_rs::implements;
 use rustix::fs::{CWD, FileType, Mode, OFlags, ResolveFlags, fstat, openat2};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -22,7 +24,10 @@ use crate::contracts::{
 use crate::evidence::assess_evidence;
 use crate::measurement::{measurement_observation, record_measurement_series};
 use crate::native_process::{NativeProcessExecutor, NativeProcessOutput, NativeProcessRequest};
-use crate::shared_reference::{ValidatedSharedReference, parse_strict_bounded_json};
+use crate::shared_reference::{
+    ValidatedSharedReference, parse_strict_bounded_json, reference_matches,
+    validate_proof_consistency,
+};
 
 const MAX_PARSER_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_JSON_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -64,8 +69,8 @@ pub struct ParserDiagnostic {
 pub struct ParserPortfolioRequest {
     /// Unique execution identity.
     pub execution_id: String,
-    /// Exact SHA-256 identity of the descriptor-admitted parser candidate.
-    pub candidate_digest: String,
+    /// Exact candidate, source, closure and environmental selections made before execution.
+    pub selection: ParserPortfolioSelection,
     /// RFC 3339 result-production time.
     pub produced_at: String,
     /// Valid source profile.
@@ -90,13 +95,73 @@ pub struct ParserPortfolioRequest {
     pub manual_context: Value,
 }
 
+/// Independently selected evidence for a local parser execution.
+#[derive(Clone, Debug)]
+pub struct ParserPortfolioSelection {
+    /// Owner-selected producer identity and provenance.
+    pub producer: ProducerDescriptor,
+    /// Exact executable-projection proof for the candidate.
+    pub candidate: ValidatedSharedReference,
+    /// Exact source proof for the unchanged input.
+    pub subject: ValidatedSharedReference,
+    /// Exact source proof for the seeded mutation.
+    pub mutation: ValidatedSharedReference,
+    /// Exact dependency-closure proof for the run.
+    pub closure: ValidatedSharedReference,
+    /// Exact environment proof containing the explicit child environment.
+    pub environment: ValidatedSharedReference,
+}
+
+impl ParserPortfolioSelection {
+    pub(crate) fn proofs(&self) -> [(&str, &str, &ValidatedSharedReference); 5] {
+        [
+            ("candidateRef", "executable-projection", &self.candidate),
+            ("subjectRef", "source", &self.subject),
+            ("mutationRef", "source", &self.mutation),
+            ("dependencyClosureRef", "dependency-closure", &self.closure),
+            ("environmentRef", "environment", &self.environment),
+        ]
+    }
+}
+
 /// Output from the prescribed five-repetition VP04 collection.
 #[derive(Clone, Debug)]
 pub struct MeasuredParserPortfolio {
-    /// The complete portfolio execution from the fifth repetition.
-    pub execution: Value,
+    selection: ParserPortfolioSelection,
+    validated_references: Vec<ValidatedSharedReference>,
+    execution: Value,
+    measurements: Value,
+    assessed_at: String,
+}
+
+impl MeasuredParserPortfolio {
+    /// The exact selection admitted for the native execution and measurements.
+    #[must_use]
+    pub const fn selection(&self) -> &ParserPortfolioSelection {
+        &self.selection
+    }
+
+    /// The last retained complete-run record.
+    #[must_use]
+    pub const fn execution(&self) -> &Value {
+        &self.execution
+    }
+
     /// All 16 raw slots and deterministic phase summaries.
-    pub measurements: Value,
+    #[must_use]
+    pub const fn measurements(&self) -> &Value {
+        &self.measurements
+    }
+
+    /// The assessment time used by the collected execution.
+    #[must_use]
+    pub fn assessed_at(&self) -> &str {
+        &self.assessed_at
+    }
+
+    pub(crate) fn validated_references(&self) -> &[ValidatedSharedReference] {
+        &self.validated_references
+    }
 }
 
 /// Runs the fixed direct, roundtrip, and complete phases for five sequential repetitions.
@@ -108,17 +173,16 @@ pub struct MeasuredParserPortfolio {
 ///
 /// # Errors
 /// Returns an enclosing configuration/schema error or `invalid_measurement_series`.
+#[implements("FR-020-AC-10")]
 pub fn collect_parser_portfolio_measurements(
     executor: &NativeProcessExecutor,
     request: &ParserPortfolioRequest,
     validated_references: &[ValidatedSharedReference],
     setup_observation: Value,
-    candidate_identity: &str,
-    environment_identity: &str,
     context: &Value,
 ) -> Result<MeasuredParserPortfolio, VerificationError> {
-    validate_candidate(executor, request, candidate_identity)?;
     validate_selected_sources(request)?;
+    validate_execution_selection(executor, request, validated_references)?;
     validate_portfolio_tasks(request)?;
     let mut observations = vec![setup_observation];
     let mut last_execution = None;
@@ -168,14 +232,21 @@ pub fn collect_parser_portfolio_measurements(
         error
     })?;
     let measurements = record_measurement_series(
-        candidate_identity,
-        environment_identity,
+        &selected_artifact(&request.selection.candidate, "executable-projection")?
+            .0
+            .identity,
+        &selected_artifact(&request.selection.environment, "environment")?
+            .0
+            .identity,
         &observations,
         context,
     )?;
     Ok(MeasuredParserPortfolio {
+        selection: request.selection.clone(),
+        validated_references: validated_references.to_vec(),
         execution,
         measurements,
+        assessed_at: request.produced_at.clone(),
     })
 }
 
@@ -223,8 +294,8 @@ pub fn execute_parser_portfolio(
     request: &ParserPortfolioRequest,
     validated_references: &[ValidatedSharedReference],
 ) -> Result<Value, VerificationError> {
-    validate_candidate(executor, request, &request.candidate_digest)?;
     validate_selected_sources(request)?;
+    validate_execution_selection(executor, request, validated_references)?;
     validate_portfolio_tasks(request)?;
 
     let (direct, mut commands, mut runs) = execute_direct(executor, request)?;
@@ -257,24 +328,73 @@ pub fn execute_parser_portfolio(
     Ok(record)
 }
 
-fn validate_candidate(
+#[implements("FR-019-AC-7")]
+fn validate_execution_selection(
     executor: &NativeProcessExecutor,
     request: &ParserPortfolioRequest,
-    selected_identity: &str,
+    references: &[ValidatedSharedReference],
 ) -> Result<(), VerificationError> {
-    if !valid_byte_digest(&request.candidate_digest)
-        || request.candidate_digest != executor.executable_digest()
-        || selected_identity != request.candidate_digest
+    let selected = &request.selection;
+    for (_, role, proof) in selected.proofs() {
+        selected_artifact(proof, role)?;
+    }
+    validate_proof_consistency(
+        references
+            .iter()
+            .chain(selected.proofs().map(|(_, _, proof)| proof)),
+    )?;
+    let (_, executable) = selected_artifact(&selected.candidate, "executable-projection")?;
+    if ContentDigest::of_bytes(executable) != selected.producer.executable_digest
+        || byte_digest(executable) != executor.executable_digest()
+        || selected.producer.name.is_empty()
+        || selected.producer.source_revision.is_empty()
+        || selected.producer.version.is_empty()
     {
-        return Err(VerificationError::new(
-            VerificationErrorCode::IdentityMismatch,
+        return Err(selection_mismatch(
             "parser candidate identity differs from the descriptor-admitted executable bytes",
-        )
-        .with_context("expected", &request.candidate_digest)
-        .with_context("admitted", executor.executable_digest())
-        .with_context("selected", selected_identity));
+        ));
+    }
+
+    let (subject, subject_bytes) = selected_artifact(&selected.subject, "source")?;
+    let (mutation, mutation_bytes) = selected_artifact(&selected.mutation, "source")?;
+    if subject.identity != request.valid_source.identity
+        || byte_digest(subject_bytes) != request.valid_source.digest
+        || mutation.identity != request.mutation.identity
+        || byte_digest(mutation_bytes) != request.mutation.digest
+    {
+        return Err(selection_mismatch(
+            "parser inputs differ from selected source proofs",
+        ));
+    }
+
+    let (_, environment_bytes) = selected_artifact(&selected.environment, "environment")?;
+    let environment = parse_strict_bounded_json(environment_bytes)
+        .and_then(|value| {
+            serde_json::from_value::<BTreeMap<String, String>>(value)
+                .map_err(|error| invalid_input(error.to_string()))
+        })
+        .ok();
+    if environment.as_ref() != Some(&request.environment) {
+        return Err(VerificationError::new(
+            VerificationErrorCode::InvalidMeasurementSeries,
+            "selected environment bytes differ from the complete child environment",
+        ));
     }
     Ok(())
+}
+
+fn selected_artifact<'a>(
+    proof: &'a ValidatedSharedReference,
+    role: &str,
+) -> Result<(&'a crate::shared_reference::ArtifactRef, &'a [u8]), VerificationError> {
+    proof
+        .artifact()
+        .filter(|(artifact, _)| artifact.kind == role)
+        .ok_or_else(|| selection_mismatch("parser selection proof has the wrong reference role"))
+}
+
+fn selection_mismatch(message: &str) -> VerificationError {
+    VerificationError::new(VerificationErrorCode::IdentityMismatch, message)
 }
 
 fn validate_portfolio_tasks(request: &ParserPortfolioRequest) -> Result<(), VerificationError> {
@@ -310,6 +430,7 @@ fn validate_result_contexts(request: &ParserPortfolioRequest) -> Result<(), Veri
     Ok(())
 }
 
+#[implements("FR-019-AC-7")]
 fn validate_context_bindings(request: &ParserPortfolioRequest) -> Result<(), VerificationError> {
     let plan_id = request.plan["planId"]
         .as_str()
@@ -321,6 +442,7 @@ fn validate_context_bindings(request: &ParserPortfolioRequest) -> Result<(), Ver
         (&request.manual_context, "inspection"),
     ];
     let mut result_ids = std::collections::BTreeSet::new();
+    let producer = &request.selection.producer;
     for (context, technique) in contexts {
         let result_id = context["resultId"]
             .as_str()
@@ -333,12 +455,20 @@ fn validate_context_bindings(request: &ParserPortfolioRequest) -> Result<(), Ver
                 "portfolio result identity or technique differs from its selected role",
             ));
         }
+        if context["executionScope"]["revision"] != producer.source_revision
+            || context["provenance"]["producer"] != producer.name
+            || context["provenance"]["producerVersion"] != producer.version
+        {
+            return Err(selection_mismatch(
+                "portfolio result revision or producer differs from the selected descriptor",
+            ));
+        }
     }
     if task_id(&request.direct_context)? != task_id(&request.adverse_context)?
         || task_id(&request.direct_context)? == task_id(&request.roundtrip_context)?
         || task_id(&request.direct_context)? == task_id(&request.manual_context)?
         || task_id(&request.roundtrip_context)? == task_id(&request.manual_context)?
-        || !jcs_equal(
+        || !reference_matches(
             &request.direct_context["propertyRef"],
             &request.adverse_context["propertyRef"],
         )?
@@ -411,7 +541,7 @@ fn validate_diagnostic_profile(diagnostic: &ParserDiagnostic) -> Result<(), Veri
     validate_schema_definition("Vp04ParserDiagnosticResponse", &diagnostic.expected)
         .map_err(|_| invalid_input("expected parser diagnostic violates its exact shape"))?;
     if diagnostic.expected["source"]["identity"] != diagnostic.identity
-        || diagnostic.expected["source"]["revision"] != diagnostic.revision
+        || diagnostic.expected["source"]["digest"] != diagnostic.digest
         || diagnostic.expected["path"] != path
     {
         return Err(invalid_input(
@@ -806,6 +936,7 @@ fn verify_format(output: &NativeProcessOutput) -> Result<(), VerificationError> 
 ///
 /// # Errors
 /// Returns a protocol error for any status, stream, JSON, field, or value difference.
+#[implements("FR-019-AC-2")]
 pub fn validate_diagnostic_response(
     output: &NativeProcessOutput,
     expected: &Value,
@@ -972,28 +1103,17 @@ fn artifacts(
     };
     let mut artifacts = Vec::new();
     if !output.stdout.is_empty() {
-        artifacts.push(native_artifact(
-            command_id,
-            "stdout",
-            output.stdout.as_bytes(),
-            media_type,
-        ));
+        artifacts.push(native_artifact(command_id, "stdout", media_type));
     }
     if !output.stderr.is_empty() {
-        artifacts.push(native_artifact(
-            command_id,
-            "stderr",
-            output.stderr.as_bytes(),
-            media_type,
-        ));
+        artifacts.push(native_artifact(command_id, "stderr", media_type));
     }
     artifacts
 }
 
-fn native_artifact(command_id: &str, stream: &str, bytes: &[u8], media_type: &str) -> Value {
+fn native_artifact(command_id: &str, stream: &str, media_type: &str) -> Value {
     json!({
         "uri": format!("vp04-native:{command_id}:{stream}"),
-        "digest": byte_digest(bytes),
         "mediaType": media_type,
     })
 }

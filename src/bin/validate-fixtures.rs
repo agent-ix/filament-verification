@@ -15,6 +15,14 @@ fn main() -> ExitCode {
             .as_path(),
     ) {
         Ok(summary) => {
+            for fixture in &summary {
+                if let Some(source) = fixture.regenerate_from {
+                    println!(
+                        "{}: historical reference refused; regenerate from {source}",
+                        fixture.name
+                    );
+                }
+            }
             let contracts: usize = summary.iter().map(|item| item.contracts).sum();
             println!(
                 "validated {} fixtures and {contracts} public contract instances against e02-draft-2.schema.json",

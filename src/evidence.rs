@@ -6,13 +6,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike, FixedOffset, TimeDelta};
+use ix_trace_rs::implements;
 use serde_json::{Value, json};
 
 use crate::contracts::{
     VerificationError, VerificationErrorCode, jcs_canonicalize, jcs_equal,
     validate_schema_definition,
 };
-use crate::shared_reference::ValidatedSharedReference;
+use crate::shared_reference::{
+    ValidatedSharedReference, reference_key, reference_matches, reference_sequence_matches,
+    validate_proof_consistency,
+};
 use crate::value::{arrays_field, field, string_field};
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -169,6 +173,7 @@ fn validate_contributions<'a>(
     results: &'a [Value],
     validated_references: &[ValidatedSharedReference],
 ) -> Result<BTreeMap<ContributionId, ContributionRecord<'a>>, VerificationError> {
+    validate_proof_consistency(validated_references)?;
     let reference_index = validated_references
         .iter()
         .filter_map(ValidatedSharedReference::reference_key)
@@ -227,12 +232,13 @@ fn validate_contributions<'a>(
     Ok(records)
 }
 
+#[implements("FR-017-AC-2")]
 fn validate_contribution_reference(
     reference: &Value,
     expected_role: &str,
     validated_references: &BTreeMap<&[u8], &str>,
 ) -> Result<Vec<u8>, VerificationError> {
-    let canonical = jcs_canonicalize(reference)?;
+    let canonical = reference_key(reference)?;
     match validated_references.get(canonical.as_slice()) {
         Some(role) if *role == expected_role => Ok(canonical),
         Some(role) => Err(VerificationError::new(
@@ -497,6 +503,7 @@ fn artifact_identity(reference: &Value) -> Result<&str, VerificationError> {
 ///
 /// # Errors
 /// Returns an input or canonicalization error.
+#[implements("FR-006-AC-6")]
 pub fn scope_differences(
     property: &Value,
     result: &Value,
@@ -577,7 +584,12 @@ pub fn scope_differences(
     ];
     let mut differences = Vec::new();
     for (dimension, expected, actual) in pairs {
-        if !jcs_equal(expected, actual)? {
+        let matches = match dimension {
+            "propertyRef" | "runRef" => reference_matches(expected, actual)?,
+            "subjectRefs" | "bindingRefs" => reference_sequence_matches(expected, actual)?,
+            _ => jcs_equal(expected, actual)?,
+        };
+        if !matches {
             differences.push(dimension);
         }
     }

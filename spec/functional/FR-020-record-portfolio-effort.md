@@ -22,8 +22,8 @@ environment.
 - The reviewed measurement procedure in [MP-001](../assurance/MP-001-parser-portfolio-effort.md).
 - An exact parser-portfolio candidate, environment, commands, fixtures, and run order.
 - Monotonic elapsed-time observations and explicit validity outcomes for each phase.
-- One series-level candidate identity and environment identity shared by all 16
-  observations without per-observation identity copies.
+- Strict proofs for the selected candidate and environment. Their artifact
+  identities are shared by all 16 observations.
 
 ## Outputs
 
@@ -32,6 +32,14 @@ environment.
   retention host.
 
 ## Behavior
+
+- The measurement collector SHALL derive `candidateIdentity` and
+  `environmentIdentity` from the selected artifact references. Candidate
+  admission follows [FR-019](./FR-019-execute-bounded-parser-portfolio.md).
+- For the controlled parser execution, the environment proof supplies
+  strict JSON containing the exact string-to-string child environment map.
+  If it differs from the complete explicit child environment, then the
+  collector SHALL refuse the series as `invalid_measurement_series`.
 
 - The VP04 measurement recorder SHALL label each observation as setup, direct-parse,
   parse-format-reparse, or complete automated run.
@@ -77,6 +85,7 @@ environment.
 | FR-020-AC-7 | The report limits interpretation to this candidate and fixture and makes no ROI, delivery, throughput, scale, broad-effectiveness, certification, or sufficiency claim. | Test (TC-037) |
 | FR-020-AC-8 | A negative, fractional, or larger-than-9007199254740991 duration is retained as invalid with its reason and never enters a numeric summary. | Test (TC-036) |
 | FR-020-AC-9 | An empty or duplicate observation ID, duplicate or missing phase/repetition pair, repetition outside zero through five, or reordered prescribed series refuses with `invalid_measurement_series`. | Test (TC-036) |
+| FR-020-AC-10 | A collected series names the artifact identities of the descriptor-admitted candidate and validated environment. A changed environment map or substituted environment proof refuses as `invalid_measurement_series`. The measurements retain observation order. | Test |
 
 ## Dependencies
 

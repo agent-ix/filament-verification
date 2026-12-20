@@ -24,12 +24,10 @@ fn main() -> ExitCode {
 
 fn run() -> Result<String, Box<dyn std::error::Error>> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
-    if arguments.len() != 2 {
-        return Err("usage: run-bounded-portfolio <source-revision> <produced-at>".into());
+    if arguments.len() != 3 {
+        return Err("usage: run-bounded-portfolio <source-revision> <produced-at> <current-quoin-catalog-export>".into());
     }
-    let catalog = read_bounded_json(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/quoin-catalog-export.json"),
-    )?;
+    let catalog = read_bounded_json(Path::new(&arguments[2]))?;
     Ok(serde_json::to_string_pretty(&run_bounded_portfolio(
         &arguments[0],
         &arguments[1],

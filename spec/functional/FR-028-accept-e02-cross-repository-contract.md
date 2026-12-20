@@ -15,13 +15,14 @@ relationships:
 ## Description
 
 The verification compatibility slice SHALL accept
-`filament-verification/e02-draft-2` for private cross-repository Rust consumption, while preserving every required
-result dimension and every strict-reader refusal.
+`filament-verification/e02-draft-2` through the public Verification Contracts
+package while preserving each required result dimension and strict-reader
+refusal.
 
 ## Inputs
 
 - One structured E02 draft-2 contract value.
-- Retained shared-reference packet values selected by the strict reader.
+- Current shared-reference values selected by the strict reader.
 
 ## Outputs
 
@@ -32,7 +33,7 @@ result dimension and every strict-reader refusal.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-028-AC-1 | The owner, contract version, and private-only publication boundary are stated in the interface decision. | Inspection (TC-046) |
+| FR-028-AC-1 | Public Verification Contracts supplies the E02 selector and the Specification-owned shared schema. Private verification evidence remains within its owning boundary. | Inspection |
 | FR-028-AC-2 | A boundary value with an unknown contract version, unsupported reference version, wrong role, or identity/content mismatch is refused without compatibility inference, fallback, or a replacement result. | Test (TC-002, TC-029, TC-031) |
 | FR-028-AC-3 | A result projection that omits any required execution, logical, activation, participation, assumptions, adequacy, provenance, artifact, or oracle-contribution dimension is refused before assessment. | Test (TC-046) |
 ## Dependencies

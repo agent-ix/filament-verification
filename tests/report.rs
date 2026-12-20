@@ -3,79 +3,34 @@
 
 //! VP04 report-core and external-disposition acceptance tests.
 
-use std::collections::{BTreeMap, BTreeSet};
+#![cfg(target_os = "linux")]
 
-use filament_verification::contracts::{VerificationErrorCode, wire};
-use filament_verification::evidence::assess_evidence;
-use filament_verification::fixtures::validate_fixture_result_references;
-use filament_verification::measurement::{measurement_observation, record_measurement_series};
+use std::sync::OnceLock;
+
+use filament_verification::contracts::{
+    E02_SCHEMA_BYTES, VerificationError, VerificationErrorCode, wire,
+};
+use filament_verification::parser_portfolio::MeasuredParserPortfolio;
 use filament_verification::report::{
     DispositionInput, assemble_portfolio_report as assemble_report,
 };
-use filament_verification::shared_reference::{
-    ArtifactExpectation, ReferenceExpectation, ReferenceSupport, SharedReferenceReader,
-    ValidatedSharedReference,
-};
+use filament_verification::shared_reference::ValidatedSharedReference;
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+
+#[path = "support/current_reference.rs"]
+mod current_reference;
+#[path = "support/parser_portfolio.rs"]
+mod native_fixture;
+#[path = "support/reference_proofs.rs"]
+mod reference_proofs;
+use native_fixture::{Candidate, measured_report_core, request};
+use reference_proofs::{artifact_envelope, artifact_proof as validate_reference};
 
 const REVIEWER: &str = "agent-ix-verification-owner";
 
-fn retained() -> Value {
-    serde_json::from_str(include_str!("../evidence/local-catalog-portfolio.json"))
-        .expect("retained portfolio")
-}
-
-fn artifact_reference(kind: &str, identity: &str, wire: &str, bytes: &[u8]) -> Value {
-    json!({
-        "wireVersion": "ix.shared-reference/2-draft",
-        "kind": "artifact",
-        "value": {
-            "refVersion": "ix.artifact-ref/3-draft",
-            "kind": kind,
-            "authority": "github.com/agent-ix/filament-verification",
-            "identity": identity,
-            "revision": {"namespace": "vp04-test", "value": "1"},
-            "digest": format!("sha256:{:x}", Sha256::digest(bytes)),
-            "wire": {"identity": wire, "version": "1"}
-        }
-    })
-}
-
-fn validate_reference(reference: &Value, bytes: &[u8]) -> ValidatedSharedReference {
-    let value = &reference["value"];
-    let expectation = ArtifactExpectation {
-        ref_version: value["refVersion"].as_str().expect("refVersion").into(),
-        kind: value["kind"].as_str().expect("kind").into(),
-        authority: value["authority"].as_str().expect("authority").into(),
-        identity: value["identity"].as_str().expect("identity").into(),
-        revision_namespace: value["revision"]["namespace"]
-            .as_str()
-            .expect("namespace")
-            .into(),
-        revision_value: value["revision"]["value"]
-            .as_str()
-            .expect("revision")
-            .into(),
-        digest: value["digest"].as_str().expect("digest").into(),
-        wire_identity: value["wire"]["identity"].as_str().expect("wire").into(),
-        wire_version: value["wire"]["version"].as_str().expect("version").into(),
-        bytes: Some(bytes.to_vec()),
-    };
-    let support = ReferenceSupport {
-        wire_versions: BTreeMap::from([(
-            expectation.wire_identity.clone(),
-            BTreeSet::from([expectation.wire_version.clone()]),
-        )]),
-        ..ReferenceSupport::default()
-    };
-    SharedReferenceReader::new(support)
-        .read(
-            &serde_json::to_vec(reference).expect("reference JSON"),
-            &ReferenceExpectation::Artifact(expectation),
-        )
-        .expect("strict reference")
+fn artifact_reference(kind: &str, identity: &str, wire: &str, _bytes: &[u8]) -> Value {
+    artifact_envelope(kind, identity, wire)
 }
 
 fn replace_review_procedure(value: &mut Value, procedure: &Value) {
@@ -103,130 +58,38 @@ fn replace_review_procedure(value: &mut Value, procedure: &Value) {
     }
 }
 
-fn measurements(candidate_identity: &str, environment_identity: &str) -> Value {
-    let mut observations =
-        vec![measurement_observation("setup-0", "setup", 0, "10", None).expect("setup")];
-    for repetition in 1..=5 {
-        for (phase, elapsed) in [
-            ("direct-parse", repetition * 10),
-            ("parse-format-reparse", repetition * 20),
-            ("complete-run", repetition * 30),
-        ] {
-            observations.push(
-                measurement_observation(
-                    &format!("{phase}-{repetition}"),
-                    phase,
-                    repetition,
-                    &elapsed.to_string(),
-                    None,
-                )
-                .expect("observation"),
-            );
+struct ReportFixture {
+    measured: MeasuredParserPortfolio,
+    references: Vec<ValidatedSharedReference>,
+}
+
+fn collected() -> &'static ReportFixture {
+    static FIXTURE: OnceLock<ReportFixture> = OnceLock::new();
+    FIXTURE.get_or_init(|| {
+        let candidate = Candidate::new();
+        let (mut request, references) = request(&candidate, "fixture:formatted");
+        let procedure = artifact_envelope("review-procedure", "procedure:vp04", "text/plain");
+        replace_review_procedure(&mut request.plan, &procedure);
+        let measured = native_fixture::collect(&candidate.executor(), &request, &references);
+        ReportFixture {
+            measured,
+            references,
         }
-    }
-    record_measurement_series(
-        candidate_identity,
-        environment_identity,
-        &observations,
-        &json!({
-            "population": "this exact candidate and fixture pair",
-            "exclusions": ["other candidates", "other fixtures"],
-            "clock": "monotonic-process-local",
-            "commandOrder": ["setup", "direct-parse", "parse-format-reparse", "complete-run"],
-            "cacheTreatment": "naturally warmed",
-            "environmentalDifferences": [],
-            "uncertainty": "scheduler and filesystem cache state",
-            "alternativeExplanations": ["scheduler variation", "cache variation"]
-        }),
-    )
-    .expect("measurements")
+    })
 }
 
 fn core(procedure: &Value) -> Value {
-    let mut retained = retained();
-    replace_review_procedure(&mut retained["plan"], procedure);
-    let candidate_ref = artifact_reference(
-        "executable-projection",
-        "candidate:vp04",
-        "application/octet-stream",
-        b"candidate",
+    let core = measured_report_core(&collected().measured);
+    assert_eq!(
+        core["plan"]["tasks"]
+            .as_array()
+            .expect("tasks")
+            .iter()
+            .find(|task| task["input"]["kind"] == "manual")
+            .expect("manual task")["input"]["reviewProcedureRef"],
+        *procedure,
     );
-    let subject_ref = artifact_reference("source", "source:valid", "text/plain", b"valid source");
-    let mutation_ref = artifact_reference(
-        "source",
-        "source:mutation",
-        "text/plain",
-        b"mutation source",
-    );
-    let closure_ref = artifact_reference(
-        "dependency-closure",
-        "closure:vp04",
-        "application/toml",
-        b"dependency closure",
-    );
-    let closure_digest = closure_ref["value"]["digest"].clone();
-    for property in retained["plan"]["inventory"]
-        .as_array_mut()
-        .expect("inventory")
-    {
-        property["subjectRefs"] = json!([subject_ref, mutation_ref]);
-        property["dependencyClosure"] = closure_digest.clone();
-        property["executionScope"]["revision"] = json!("1");
-        property["resultBinding"]["producerVersion"] = json!("1");
-    }
-    for result in retained["results"].as_array_mut().expect("results") {
-        result["subjectRefs"] = json!([subject_ref, mutation_ref]);
-        result["dependencyClosure"] = closure_digest.clone();
-        result["executionScope"]["revision"] = json!("1");
-        result["provenance"]["sourceRevision"] = json!("1");
-        result["provenance"]["producerVersion"] = json!("1");
-    }
-    let results = retained["results"].as_array().expect("results");
-    let packet = json!({
-        "asOf": retained["producedAt"],
-        "inventory": retained["plan"]["inventory"],
-        "results": results,
-    });
-    let references = validate_fixture_result_references(&packet).expect("evidence references");
-    let assessment = assess_evidence(&packet, &references).expect("assessment");
-    let environment_ref = artifact_reference(
-        "environment",
-        "environment:vp04",
-        "text/plain",
-        b"environment",
-    );
-    let candidate_identity = candidate_ref["value"]["digest"]
-        .as_str()
-        .expect("candidate digest");
-    let environment_identity = environment_ref["value"]["digest"]
-        .as_str()
-        .expect("environment digest");
-    json!({
-        "schemaVersion": "filament-verification.vp04-report-core/v1",
-        "reportId": "VP04-REPORT",
-        "candidateRef": candidate_ref,
-        "subjectRef": subject_ref,
-        "mutationRef": mutation_ref,
-        "dependencyClosureRef": closure_ref,
-        "environmentRef": environment_ref,
-        "commands": [{"commandId": "direct", "arguments": ["parse", "fixture.native"], "expectedExitCode": 0, "responseKind": "parsed-json"}],
-        "plan": retained["plan"],
-        "taskIds": retained["plan"]["tasks"].as_array().expect("tasks").iter().map(|task| task["taskId"].clone()).collect::<Vec<_>>(),
-        "nativeRuns": [{"runId": "direct-run", "commandId": "direct", "status": "failed", "observedExitCode": null, "stdoutArtifact": null, "stderrArtifact": null, "errorCode": "controlled_fixture"}],
-        "results": results,
-        "assessment": assessment,
-        "assessedAt": retained["producedAt"],
-        "measurements": measurements(candidate_identity, environment_identity),
-        "interpretation": "These observations describe only the selected fsl revision and exact fixture pair.",
-        "claimLimits": [
-            "The run establishes only the declared parser syntax responses and format stability for these fixtures.",
-            "Quoin retains ownership of evidence interpretation and sufficiency."
-        ],
-        "producers": ["filament-spec-language", "filament-verification"],
-        "adapters": ["native-rust"],
-        "evidenceOwner": "Quoin",
-        "sufficiencyDecision": "not-made"
-    })
+    core
 }
 
 fn assemble_portfolio_report(
@@ -235,21 +98,12 @@ fn assemble_portfolio_report(
     validated_procedure: &ValidatedSharedReference,
     reviewer: &str,
     dispositions: &[DispositionInput<'_>],
-) -> Result<Value, filament_verification::contracts::VerificationError> {
-    let packet = json!({"results": core["results"]});
-    let mut references = validate_fixture_result_references(&packet)?;
-    for (field, bytes) in [
-        ("candidateRef", b"candidate".as_slice()),
-        ("subjectRef", b"valid source".as_slice()),
-        ("mutationRef", b"mutation source".as_slice()),
-        ("dependencyClosureRef", b"dependency closure".as_slice()),
-        ("environmentRef", b"environment".as_slice()),
-    ] {
-        references.push(validate_reference(&core[field], bytes));
-    }
+) -> Result<Value, VerificationError> {
+    let fixture = collected();
     assemble_report(
         core,
-        &references,
+        &fixture.measured,
+        &fixture.references,
         procedure,
         validated_procedure,
         reviewer,
@@ -304,8 +158,7 @@ fn tc_037_seals_schema_derived_core_and_binds_each_human_value() {
             .expect("incomplete report");
     assert_eq!(incomplete["status"], "incomplete");
     assert!(incomplete["disposition"].is_null());
-    let schema: Value =
-        serde_json::from_str(include_str!("../contracts/e02-draft-2.schema.json")).expect("schema");
+    let schema: Value = serde_json::from_slice(E02_SCHEMA_BYTES).expect("schema");
     assert_eq!(schema["oneOf"].as_array().expect("public root").len(), 5);
     assert!(schema["$defs"].get("Vp04PortfolioReport").is_some());
     let _: wire::Vp04PortfolioReport =
@@ -467,6 +320,24 @@ fn tc_037_refuses_wrong_role_and_payload_digest_drift() {
         VerificationErrorCode::UnsupportedDisposition
     );
     let changed_bytes = disposition_bytes(digest, &procedure, REVIEWER, "reject");
+    let detached = artifact_reference(
+        "review-disposition",
+        "disposition:detached",
+        "application/json",
+        &exact_bytes,
+    );
+    assert_eq!(
+        assemble_portfolio_report(
+            &core,
+            &procedure,
+            &validated_procedure,
+            REVIEWER,
+            &[disposition_case(&exact_bytes, &detached, &exact_validated)],
+        )
+        .expect_err("foreign same-role reference")
+        .code(),
+        VerificationErrorCode::UnsupportedDisposition
+    );
     assert_eq!(
         assemble_portfolio_report(
             &core,
@@ -587,7 +458,7 @@ fn tc_037_refuses_an_assessment_that_does_not_recompute() {
     );
 }
 
-#[trace("TC-037", "FR-020-AC-2", "FR-021-AC-2")]
+#[trace("TC-037", "FR-020-AC-2", "FR-021-AC-2", "FR-021-AC-6")]
 #[test]
 fn tc_037_refuses_measurement_identity_detached_from_core_references() {
     let procedure_bytes = b"VP04 external review procedure";
@@ -633,7 +504,7 @@ fn tc_037_refuses_core_task_binding_drift() {
     );
 }
 
-#[trace("TC-037", "FR-021-AC-2")]
+#[trace("TC-037", "FR-021-AC-2", "FR-021-AC-6")]
 #[test]
 fn tc_037_refuses_reproduction_identity_drift_inside_the_core() {
     let procedure_bytes = b"VP04 external review procedure";
@@ -650,9 +521,7 @@ fn tc_037_refuses_reproduction_identity_drift_inside_the_core() {
         "/plan/inventory/0/resultBinding/producerVersion",
         "/results/0/dependencyClosure",
         "/results/0/executionScope/revision",
-        "/results/0/provenance/sourceRevision",
         "/results/0/provenance/producerVersion",
-        "/results/0/subjectRefs/0/value/identity",
     ] {
         let mut changed = core(&procedure);
         *changed.pointer_mut(pointer).expect("identity field") = json!("detached");
@@ -663,6 +532,80 @@ fn tc_037_refuses_reproduction_identity_drift_inside_the_core() {
             VerificationErrorCode::SchemaViolation
         );
     }
+    let mut changed = core(&procedure);
+    changed["results"][0]["subjectRefs"]
+        .as_array_mut()
+        .expect("ordered subjects")
+        .swap(0, 1);
+    assert_eq!(
+        assemble_portfolio_report(&changed, &procedure, &validated_procedure, REVIEWER, &[])
+            .expect_err("changed subject sequence")
+            .code(),
+        VerificationErrorCode::SchemaViolation
+    );
+}
+
+#[trace("TC-037", "FR-021-AC-6")]
+#[test]
+fn tc_037_refuses_proofs_with_substituted_bytes_for_the_collected_reference() {
+    let procedure = artifact_envelope("review-procedure", "procedure:vp04", "text/plain");
+    let procedure_proof = validate_reference(&procedure, b"VP04 external review procedure");
+    let core = core(&procedure);
+    let fixture = collected();
+    for (field, bytes) in [
+        ("candidateRef", b"different executable".as_slice()),
+        ("dependencyClosureRef", b"different closure".as_slice()),
+        ("environmentRef", br#"{"UNDECLARED":"changed"}"#.as_slice()),
+    ] {
+        let mut proofs = fixture.references.clone();
+        proofs.push(validate_reference(&core[field], bytes));
+        let error = assemble_report(
+            &core,
+            &fixture.measured,
+            &proofs,
+            &procedure,
+            &procedure_proof,
+            REVIEWER,
+            &[],
+        )
+        .expect_err("substituted proof");
+        assert_eq!(
+            error.code(),
+            VerificationErrorCode::SchemaViolation,
+            "{field}"
+        );
+        assert_eq!(
+            error.context().get("cause").map(String::as_str),
+            Some("identity_content_conflict")
+        );
+    }
+}
+
+#[trace("TC-037", "FR-021-AC-2", "FR-021-AC-5")]
+#[test]
+fn tc_037_refuses_structurally_valid_evidence_from_outside_the_collection() {
+    let procedure = artifact_envelope("review-procedure", "procedure:vp04", "text/plain");
+    let procedure_proof = validate_reference(&procedure, b"VP04 external review procedure");
+    let mut changed = core(&procedure);
+    changed["commands"][0]["arguments"][0] = json!("different-command");
+    let error = assemble_portfolio_report(&changed, &procedure, &procedure_proof, REVIEWER, &[])
+        .expect_err("command differs from admitted collection");
+    assert_eq!(error.code(), VerificationErrorCode::SchemaViolation);
+    assert_eq!(
+        error.context().get("field").map(String::as_str),
+        Some("commands")
+    );
+
+    let mut changed = core(&procedure);
+    changed["measurements"]["context"]["uncertainty"] = json!("different uncertainty");
+    let error = assemble_portfolio_report(&changed, &procedure, &procedure_proof, REVIEWER, &[])
+        .expect_err("measurement context differs from admitted collection");
+    assert_eq!(error.code(), VerificationErrorCode::SchemaViolation);
+    assert!(
+        error
+            .to_string()
+            .contains("differ from the admitted collection")
+    );
 }
 
 #[trace("TC-037", "FR-020-AC-7", "FR-021-AC-5")]

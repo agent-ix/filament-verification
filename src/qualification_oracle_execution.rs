@@ -14,17 +14,21 @@ use engineering_assurance::producer_execution::{
     ProcessEvidence, ProducerExecutionRequest, ProducerExecutionResult, ProducerExecutionState,
     ProducerExecutor, ProducerResponseAdapter, ResponseBinding,
 };
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::contracts::{
-    MAX_JSON_BYTES, VerificationError, VerificationErrorCode, jcs_canonicalize, jcs_sha256,
-    validate_schema_definition, wire,
+    E02_SCHEMA_BYTES, MAX_JSON_BYTES, VerificationError, VerificationErrorCode, jcs_canonicalize,
+    jcs_sha256, validate_schema_definition, wire,
 };
 use crate::qualification_corpus::FrozenQualificationCorpus;
 use crate::qualification_oracle::FrozenQualificationOracleManifest;
 use crate::qualification_profile::FrozenQualificationProfile;
-use crate::shared_reference::{ValidatedSharedReference, parse_strict_bounded_json};
+use crate::shared_reference::{
+    ValidatedSharedReference, parse_strict_bounded_json, reference_key, reference_matches,
+    validate_proof_consistency,
+};
 
 /// Exact Engineering Assurance source revision compiled into this consumer.
 pub const ENGINEERING_ASSURANCE_REVISION: &str = env!("ENGINEERING_ASSURANCE_REVISION");
@@ -34,7 +38,6 @@ const ORACLE_RESPONSE_PROTOCOL: &str = "filament-verification.qualification-orac
 const COMPARISON_RESPONSE_PROTOCOL: &str =
     "filament-verification.qualification-comparison-response/v1";
 const ADAPTER_VERSION: &str = "1";
-const CONTRACT_BYTES: &[u8] = include_bytes!("../contracts/e02-draft-2.schema.json");
 const ADAPTER_BYTES: &[u8] = include_bytes!("qualification_oracle_execution.rs");
 
 /// Caller-owned adapter for an exact oracle observation response.
@@ -298,6 +301,7 @@ pub fn record_qualification_disagreement(
     result_ref: &Value,
     validated_references: &[ValidatedSharedReference],
 ) -> Result<wire::QualificationOracleDisagreementRecord, VerificationError> {
+    validate_proof_consistency(validated_references)?;
     let manifest_value = serde_json::to_value(manifest.manifest()).map_err(encoding_refusal)?;
     let binding = manifest_value["bindings"]
         .as_array()
@@ -346,7 +350,10 @@ pub fn record_qualification_disagreement(
     }
     if response["bindingId"] != binding["bindingId"]
         || response["comparisonIdentity"] != comparison_identity.as_ref()
-        || response["procedureRef"] != binding["disagreementProcedureRef"]
+        || !reference_matches(
+            &response["procedureRef"],
+            &binding["disagreementProcedureRef"],
+        )?
     {
         return Err(invalid_binding(
             "disagreement result differs from the selected comparison or procedure",
@@ -358,21 +365,6 @@ pub fn record_qualification_disagreement(
         "review-procedure",
         validated_references,
     )?;
-    let sorted_strings = |field: &str| -> Result<Value, VerificationError> {
-        let values = response[field]
-            .as_array()
-            .ok_or_else(|| invalid_binding("disagreement result member is not an array", field))?;
-        let sorted = values
-            .iter()
-            .map(|value| {
-                value
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| invalid_binding("disagreement result member is not text", field))
-            })
-            .collect::<Result<BTreeSet<_>, _>>()?;
-        Ok(json!(sorted))
-    };
     let value = json!({
         "contractVersion": wire::CONTRACT_VERSION,
         "schemaVersion": "filament-verification.qualification-disagreement/v1",
@@ -383,8 +375,8 @@ pub fn record_qualification_disagreement(
         "comparisonIdentity": comparison_identity,
         "procedureRef": response["procedureRef"],
         "resultRef": result_ref,
-        "attributions": sorted_strings("attributions")?,
-        "bounds": sorted_strings("bounds")?
+        "attributions": disagreement_items(&response, "attributions")?,
+        "bounds": disagreement_items(&response, "bounds")?
     });
     validate_schema_definition("QualificationOracleDisagreementRecord", &value).map_err(
         |error| {
@@ -395,6 +387,22 @@ pub fn record_qualification_disagreement(
         },
     )?;
     serde_json::from_value(value).map_err(encoding_refusal)
+}
+
+fn disagreement_items<'a>(
+    response: &'a Value,
+    field: &str,
+) -> Result<BTreeSet<&'a str>, VerificationError> {
+    response[field]
+        .as_array()
+        .ok_or_else(|| invalid_binding("disagreement result member is not an array", field))?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| invalid_binding("disagreement result member is not text", field))
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -443,11 +451,13 @@ struct ExecutionContext {
     result_ref: Value,
 }
 
+#[implements("FR-024-AC-5")]
 fn validate_execution_context<T: Serialize>(
     operation: Operation,
     evidence: &QualificationExecutionEvidence<'_>,
     result: &ProducerExecutionResult<T>,
 ) -> Result<ExecutionContext, VerificationError> {
+    validate_proof_consistency(evidence.validated_references)?;
     validate_engineering_assurance_interface(evidence.profile, evidence.validated_references)?;
     let manifest_value =
         serde_json::to_value(evidence.manifest.manifest()).map_err(encoding_refusal)?;
@@ -467,29 +477,30 @@ fn validate_execution_context<T: Serialize>(
         ));
     }
     validate_response_output(evidence.request)?;
-    validate_executable(
-        &binding[operation.executable_field()],
-        evidence.request,
-        evidence.validated_references,
-    )?;
-    let request_bytes = jcs_canonicalize(evidence.request)?;
-    if require_reference_bytes(
-        &binding[operation.request_field()],
-        "invocation",
-        evidence.validated_references,
-    )? != request_bytes
-    {
-        return Err(invalid_binding(
-            "execution request reference does not retain the canonical request",
-            operation.request_field(),
-        ));
-    }
     let request_identity = evidence.request.identity().map_err(|error| {
         invalid_binding(
             "execution request cannot mint an identity",
             &error.to_string(),
         )
     })?;
+    // Encode the same typed request preimage Engineering Assurance uses for its identity.
+    let canonical = serde_json_canonicalizer::to_vec(evidence.request).map_err(encoding_refusal)?;
+    let request_bytes = require_reference_bytes(
+        &binding[operation.request_field()],
+        "invocation",
+        evidence.validated_references,
+    )?;
+    if request_bytes != canonical {
+        return Err(invalid_binding(
+            "execution request reference does not retain the canonical request",
+            operation.request_field(),
+        ));
+    }
+    validate_executable(
+        &binding[operation.executable_field()],
+        evidence.request,
+        evidence.validated_references,
+    )?;
     if result.protocol != PRODUCER_EXECUTION_RESULT_PROTOCOL
         || result.request_identity != request_identity
         || result.producer != evidence.request.producer
@@ -560,7 +571,9 @@ where
             &result.producer.name,
         )
     })?;
-    if jcs_canonicalize(&retained)? != jcs_canonicalize(observation)? {
+    if serde_json::to_value(retained).map_err(encoding_refusal)?
+        != serde_json::to_value(observation).map_err(encoding_refusal)?
+    {
         return Err(invalid_binding(
             "completed observation differs from retained producer output",
             &result.producer.name,
@@ -611,9 +624,7 @@ fn validate_executable(
     proofs: &[ValidatedSharedReference],
 ) -> Result<(), VerificationError> {
     let bytes = require_reference_bytes(reference, "executable-projection", proofs)?;
-    if ContentDigest::of_bytes(bytes) != request.producer.executable_digest
-        || reference["value"]["revision"]["value"] != request.producer.source_revision
-    {
+    if ContentDigest::of_bytes(bytes) != request.producer.executable_digest {
         return Err(invalid_binding(
             "execution request selects a different retained executable",
             &request.producer.name,
@@ -777,7 +788,7 @@ fn response_binding(protocol: &str, adapter_kind: &str) -> ResponseBinding {
             kind: protocol.to_owned(),
             version: wire::CONTRACT_VERSION.to_owned(),
             revision: "e02-draft-2".to_owned(),
-            digest: ContentDigest::of_bytes(CONTRACT_BYTES),
+            digest: ContentDigest::of_bytes(E02_SCHEMA_BYTES),
         },
         adapter: ContractBinding {
             kind: adapter_kind.to_owned(),
@@ -794,7 +805,7 @@ fn require_reference_bytes<'a>(
     expected_role: &str,
     proofs: &'a [ValidatedSharedReference],
 ) -> Result<&'a [u8], VerificationError> {
-    let canonical = jcs_canonicalize(reference)?;
+    let canonical = reference_key(reference)?;
     proofs
         .iter()
         .filter_map(ValidatedSharedReference::artifact_proof)

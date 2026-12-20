@@ -31,7 +31,9 @@ disposition task over the same admitted subject and execution scope.
 
 ## Inputs
 
-- An exact reviewed `filament-spec-language` Rust candidate and `fsl` CLI binding.
+- An exact reviewed `filament-spec-language` Rust candidate, its strict
+  reference proof, the caller-selected Engineering Assurance producer
+  descriptor and the `fsl` CLI binding.
 - A valid native source, one syntax-defect mutation derived from it, and their exact references.
 - Expected source SHA-256 digests, clause and import counts, and the exact
   invalid-syntax diagnostic span selected before execution.
@@ -47,6 +49,13 @@ disposition task over the same admitted subject and execution scope.
   Engineering Assurance or Quoin host to retain.
 
 ## Behavior
+
+- When admitting a run, the executor SHALL bind the candidate proof bytes to the
+  admitted executable and the selected producer descriptor. The descriptor
+  supplies the native producer name, source revision and producer version
+  independently of the result or report.
+- The execution evidence SHALL retain that selection for report binding.
+  Native byte admission uses the existing executor observation.
 
 - For the direct technique, the executor SHALL classify a zero-exit parse of the
   valid source as completed and satisfied only when stdout is one exact JSON
@@ -67,8 +76,9 @@ disposition task over the same admitted subject and execution scope.
 - When the seeded syntax mutation produces the expected located refusal, the
   executor SHALL accept only exit status 1, empty stdout, and one exact JSON
   diagnostic on stderr with `status: refused`, `phase: parse`, code
-  `invalid_syntax`, the requested source identity and revision, and the declared
-  byte, line, and column span.
+  `invalid_syntax`, the requested source identity and the exact admitted mutation
+  byte digest, and the declared byte, line, and column span. The native command
+  retains the requested mutation revision.
 - When the seeded syntax mutation matches that exact expected diagnostic, the
   executor SHALL record completed execution with a violated logical outcome.
 - If the native process cannot start, exits outside the expected method protocol,
@@ -94,6 +104,7 @@ disposition task over the same admitted subject and execution scope.
 | FR-019-AC-4 | Assessing an otherwise exact result after its earliest freshness bound reports stale and retains its logical, participation, assumption, adequacy, provenance, native-artifact, and dependence findings. | Test (TC-035) |
 | FR-019-AC-5 | Reused or unknown oracle and observation relationships remain explicit correlation findings; technique count does not imply independence or an aggregate score. | Test (TC-035) |
 | FR-019-AC-6 | The manual task remains separate from both native techniques, carries its exact review procedure and allowed dispositions, and cannot be passed to the native runner. | Test (TC-035) |
+| FR-019-AC-7 | Selected executable proof, admitted executable and descriptor agree for a completed run. A missing or detached proof or substituted executable refuses admission as `identity_mismatch`. Retained execution evidence distinguishes producer version from source revision. | Test |
 
 ## Dependencies
 
