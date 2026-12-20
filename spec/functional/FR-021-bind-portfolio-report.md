@@ -49,8 +49,8 @@ When VP04 constructs its domain report payload, the VP04 report-core builder SHA
   selection and exact strict-reader proofs. The closure proof supplies the
   exact selected manifest bytes. Its selected artifact identity supplies
   the `dependencyClosure` field in plan and results.
-- The builder SHALL compare execution-scope revision and result source
-  revision to the selected descriptor's source revision. It SHALL compare
+- The builder SHALL compare the execution-scope revision in both the plan and
+  the result to the selected descriptor's source revision. It SHALL compare
   the bound producer name and producer version to their descriptor fields.
   Mismatched proof, provenance, closure, ordered subjects or measurement
   selection refuses as `schema_violation`.

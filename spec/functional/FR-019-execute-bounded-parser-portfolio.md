@@ -76,8 +76,9 @@ disposition task over the same admitted subject and execution scope.
 - When the seeded syntax mutation produces the expected located refusal, the
   executor SHALL accept only exit status 1, empty stdout, and one exact JSON
   diagnostic on stderr with `status: refused`, `phase: parse`, code
-  `invalid_syntax`, the requested source identity and revision, and the declared
-  byte, line, and column span.
+  `invalid_syntax`, the requested source identity and the exact admitted mutation
+  byte digest, and the declared byte, line, and column span. The native command
+  retains the requested mutation revision.
 - When the seeded syntax mutation matches that exact expected diagnostic, the
   executor SHALL record completed execution with a violated logical outcome.
 - If the native process cannot start, exits outside the expected method protocol,
