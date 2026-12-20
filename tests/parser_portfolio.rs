@@ -16,9 +16,9 @@ use filament_verification::fixtures::validate_fixture_result_references;
 use filament_verification::measurement::measurement_observation;
 use filament_verification::native_process::{NativeProcessExecutor, NativeProcessOutput};
 use filament_verification::parser_portfolio::{
-    ParserDiagnostic, ParserPortfolioRequest, ParserPortfolioSelection, ParserSource,
-    collect_parser_portfolio_measurements, execute_parser_portfolio, validate_diagnostic_response,
-    validate_native_task, validate_parsed_response,
+    MeasuredParserPortfolio, ParserDiagnostic, ParserPortfolioRequest, ParserPortfolioSelection,
+    ParserSource, collect_parser_portfolio_measurements, execute_parser_portfolio,
+    validate_diagnostic_response, validate_native_task, validate_parsed_response,
 };
 use filament_verification::report::{DispositionInput, assemble_portfolio_report};
 use filament_verification::shared_reference::ValidatedSharedReference;
@@ -159,16 +159,6 @@ fn request(
             b"{}",
         ),
     };
-    let diagnostic = json!({
-        "status": "refused", "phase": "parse", "code": "invalid_syntax",
-        "source": {"identity": "vp04:mutation", "digest": format!("sha256:{:x}", Sha256::digest(&mutation_bytes))},
-        "path": candidate.mutation.to_string_lossy(),
-        "span": {
-            "start": {"byte": 249, "line": 6, "column": 1},
-            "end": {"byte": 258, "line": 6, "column": 10}
-        },
-        "message": "expected a clause keyword"
-    });
     (
         ParserPortfolioRequest {
             execution_id: "VP04-EXECUTION".into(),
@@ -182,16 +172,7 @@ fn request(
                 clauses: 4,
                 imports: 1,
             },
-            mutation: ParserDiagnostic {
-                identity: "vp04:mutation".into(),
-                revision: "fixture:mutation".into(),
-                path: candidate.mutation.clone(),
-                digest: format!(
-                    "sha256:{:x}",
-                    Sha256::digest(fs::read(&candidate.mutation).expect("mutation bytes"))
-                ),
-                expected: diagnostic,
-            },
+            mutation: mutation_expectation(&candidate.mutation, &mutation_bytes),
             formatted_revision: formatted_revision.into(),
             environment: BTreeMap::new(),
             deadline_seconds: 2.0,
@@ -203,6 +184,26 @@ fn request(
         },
         references,
     )
+}
+
+fn mutation_expectation(path: &Path, bytes: &[u8]) -> ParserDiagnostic {
+    let digest = format!("sha256:{:x}", Sha256::digest(bytes));
+    ParserDiagnostic {
+        identity: "vp04:mutation".into(),
+        revision: "fixture:mutation".into(),
+        path: path.to_path_buf(),
+        expected: json!({
+            "status": "refused", "phase": "parse", "code": "invalid_syntax",
+            "source": {"identity": "vp04:mutation", "digest": digest},
+            "path": path.to_string_lossy(),
+            "span": {
+                "start": {"byte": 249, "line": 6, "column": 1},
+                "end": {"byte": 258, "line": 6, "column": 10}
+            },
+            "message": "expected a clause keyword"
+        }),
+        digest,
+    }
 }
 
 #[test]
@@ -238,27 +239,7 @@ fn measured_native_portfolio_seals_with_its_exact_selected_proofs() {
         .expect("manual task")["input"]["reviewProcedureRef"]
         .clone();
     let procedure_proof = artifact_proof(&procedure, b"external review procedure");
-    let core = json!({
-        "schemaVersion": "filament-verification.vp04-report-core/v1",
-        "reportId": "native-current-report",
-        "candidateRef": artifact_envelope("executable-projection", "candidate:vp04", "application/octet-stream"),
-        "subjectRef": artifact_envelope("source", "vp04:valid", "text/plain"),
-        "mutationRef": artifact_envelope("source", "vp04:mutation", "text/plain"),
-        "dependencyClosureRef": artifact_envelope("dependency-closure", "closure:vp04", "text/plain"),
-        "environmentRef": artifact_envelope("environment", "environment:vp04", "application/json"),
-        "commands": measured.execution["commands"], "plan": plan,
-        "taskIds": plan["tasks"].as_array().unwrap().iter().map(|task| &task["taskId"]).collect::<Vec<_>>(),
-        "nativeRuns": measured.execution["nativeRuns"], "results": measured.execution["results"],
-        "assessment": measured.execution["assessment"], "assessedAt": request.produced_at,
-        "measurements": measured.measurements,
-        "interpretation": "These observations describe only the selected filament-specification revision and exact fixture pair.",
-        "claimLimits": [
-            "The run establishes only the declared parser syntax responses and format stability for these fixtures.",
-            "Quoin retains ownership of evidence interpretation and sufficiency."
-        ],
-        "producers": [request.selection.producer.name], "adapters": ["native-rust"],
-        "evidenceOwner": "Quoin", "sufficiencyDecision": "not-made",
-    });
+    let core = measured_report_core(&measured, &request.produced_at);
     let seal = |dispositions: &[DispositionInput<'_>]| {
         assemble_portfolio_report(
             &core,
@@ -324,6 +305,31 @@ fn measured_native_portfolio_seals_with_its_exact_selected_proofs() {
         .code(),
         VerificationErrorCode::InvalidReportDigest,
     );
+}
+
+fn measured_report_core(measured: &MeasuredParserPortfolio, assessed_at: &str) -> Value {
+    let plan = &measured.execution["plan"];
+    json!({
+        "schemaVersion": "filament-verification.vp04-report-core/v1",
+        "reportId": "native-current-report",
+        "candidateRef": artifact_envelope("executable-projection", "candidate:vp04", "application/octet-stream"),
+        "subjectRef": artifact_envelope("source", "vp04:valid", "text/plain"),
+        "mutationRef": artifact_envelope("source", "vp04:mutation", "text/plain"),
+        "dependencyClosureRef": artifact_envelope("dependency-closure", "closure:vp04", "text/plain"),
+        "environmentRef": artifact_envelope("environment", "environment:vp04", "application/json"),
+        "commands": measured.execution["commands"], "plan": plan,
+        "taskIds": plan["tasks"].as_array().unwrap().iter().map(|task| &task["taskId"]).collect::<Vec<_>>(),
+        "nativeRuns": measured.execution["nativeRuns"], "results": measured.execution["results"],
+        "assessment": measured.execution["assessment"], "assessedAt": assessed_at,
+        "measurements": measured.measurements,
+        "interpretation": "These observations describe only the selected filament-specification revision and exact fixture pair.",
+        "claimLimits": [
+            "The run establishes only the declared parser syntax responses and format stability for these fixtures.",
+            "Quoin retains ownership of evidence interpretation and sufficiency."
+        ],
+        "producers": [measured.selection.producer.name], "adapters": ["native-rust"],
+        "evidenceOwner": "Quoin", "sufficiencyDecision": "not-made",
+    })
 }
 
 #[trace("TC-034", "FR-019-AC-1", "FR-019-AC-2")]
@@ -450,7 +456,11 @@ fn tc_034_discriminates_every_exact_parser_protocol_field() {
         VerificationErrorCode::MalformedMethodResponse
     );
 
-    let diagnostic = portfolio.mutation.expected.clone();
+    assert_exact_diagnostic(&portfolio.mutation);
+}
+
+fn assert_exact_diagnostic(mutation: &ParserDiagnostic) {
+    let diagnostic = mutation.expected.clone();
     let valid_diagnostic = NativeProcessOutput {
         exit_code: 1,
         stdout: String::new(),
@@ -488,7 +498,7 @@ fn tc_034_discriminates_every_exact_parser_protocol_field() {
     changed["source"]["digest"] = json!(format!("sha256:{}", "0".repeat(64)));
     let mut old = diagnostic.clone();
     old["source"].as_object_mut().unwrap().remove("digest");
-    old["source"]["revision"] = json!(portfolio.mutation.revision);
+    old["source"]["revision"] = json!(mutation.revision);
     for response in [changed, old] {
         let output = NativeProcessOutput {
             stderr: response.to_string(),

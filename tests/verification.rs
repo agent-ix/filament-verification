@@ -1715,7 +1715,7 @@ fn tc_012_rejects_every_evidence_binding_mismatch() {
         ("planId", |v| v["planId"] = json!("other")),
         ("taskId", |v| v["taskId"] = json!("other")),
         ("runRef", |v| {
-            v["runRef"]["value"]["identity"] = json!("other")
+            v["runRef"]["value"]["identity"] = json!("other");
         }),
         ("producer", |v| v["provenance"]["producer"] = json!("other")),
         ("producerVersion", |v| {
@@ -2157,7 +2157,7 @@ fn tc_033_requires_exact_strict_reader_outputs() {
         ("authority", |v| v["authority"] = json!("other")),
         ("identity", |v| v["identity"] = json!("other")),
         ("language", |v| {
-            v["language"] = json!({"identity": "other", "edition": "1"})
+            v["language"] = json!({"identity": "other", "edition": "1"});
         }),
         ("required features", |v| {
             v["requiredFeatures"] = json!(["other"]);
