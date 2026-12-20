@@ -14,6 +14,7 @@ use engineering_assurance::producer_execution::{
     ProcessEvidence, ProducerExecutionRequest, ProducerExecutionResult, ProducerExecutionState,
     ProducerExecutor, ProducerResponseAdapter, ResponseBinding,
 };
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -449,6 +450,7 @@ struct ExecutionContext {
     result_ref: Value,
 }
 
+#[implements("FR-024-AC-5")]
 fn validate_execution_context<T: Serialize>(
     operation: Operation,
     evidence: &QualificationExecutionEvidence<'_>,

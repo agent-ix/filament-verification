@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, FixedOffset};
+use ix_trace_rs::implements;
 use serde_json::{Value, json};
 
 use crate::contracts::{
@@ -163,6 +164,7 @@ fn validate_property_input(
     }
 }
 
+#[implements("FR-015-AC-4")]
 fn validate_input_reference(
     input: &Value,
     field_name: &str,

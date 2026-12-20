@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use engineering_assurance::producer_execution::{ContentDigest, ProducerDescriptor};
+use ix_trace_rs::implements;
 use rustix::fs::{CWD, FileType, Mode, OFlags, ResolveFlags, fstat, openat2};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -143,6 +144,7 @@ pub struct MeasuredParserPortfolio {
 ///
 /// # Errors
 /// Returns an enclosing configuration/schema error or `invalid_measurement_series`.
+#[implements("FR-020-AC-10")]
 pub fn collect_parser_portfolio_measurements(
     executor: &NativeProcessExecutor,
     request: &ParserPortfolioRequest,
@@ -295,6 +297,7 @@ pub fn execute_parser_portfolio(
     Ok(record)
 }
 
+#[implements("FR-019-AC-7")]
 fn validate_execution_selection(
     executor: &NativeProcessExecutor,
     request: &ParserPortfolioRequest,
@@ -396,6 +399,7 @@ fn validate_result_contexts(request: &ParserPortfolioRequest) -> Result<(), Veri
     Ok(())
 }
 
+#[implements("FR-019-AC-7")]
 fn validate_context_bindings(request: &ParserPortfolioRequest) -> Result<(), VerificationError> {
     let plan_id = request.plan["planId"]
         .as_str()
@@ -901,6 +905,7 @@ fn verify_format(output: &NativeProcessOutput) -> Result<(), VerificationError> 
 ///
 /// # Errors
 /// Returns a protocol error for any status, stream, JSON, field, or value difference.
+#[implements("FR-019-AC-2")]
 pub fn validate_diagnostic_response(
     output: &NativeProcessOutput,
     expected: &Value,

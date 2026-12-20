@@ -6,6 +6,7 @@
 //! Governing requirement: FR-021.
 
 use engineering_assurance::producer_execution::ContentDigest;
+use ix_trace_rs::implements;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -40,6 +41,7 @@ pub struct DispositionInput<'a> {
 /// # Errors
 /// Returns the stable FR-021 refusal codes for duplicate, foreign, unsupported,
 /// or digest-invalid dispositions, and schema errors for an invalid core.
+#[implements("FR-021-AC-6", "FR-021-AC-7")]
 pub fn assemble_portfolio_report(
     core: &Value,
     execution_selection: &ParserPortfolioSelection,

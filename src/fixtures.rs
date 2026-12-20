@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::Path;
 
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -103,6 +104,7 @@ pub fn validate_all_fixtures(directory: &Path) -> Result<Vec<FixtureSummary>, Ve
     Ok(summaries)
 }
 
+#[implements("FR-003-AC-1", "FR-003-AC-4")]
 fn validate_fixture_record(
     value: &Value,
     definition: &str,

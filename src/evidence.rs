@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike, FixedOffset, TimeDelta};
+use ix_trace_rs::implements;
 use serde_json::{Value, json};
 
 use crate::contracts::{
@@ -231,6 +232,7 @@ fn validate_contributions<'a>(
     Ok(records)
 }
 
+#[implements("FR-017-AC-2")]
 fn validate_contribution_reference(
     reference: &Value,
     expected_role: &str,
@@ -501,6 +503,7 @@ fn artifact_identity(reference: &Value) -> Result<&str, VerificationError> {
 ///
 /// # Errors
 /// Returns an input or canonicalization error.
+#[implements("FR-006-AC-6")]
 pub fn scope_differences(
     property: &Value,
     result: &Value,

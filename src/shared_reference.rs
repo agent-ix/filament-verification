@@ -9,6 +9,7 @@ use std::{fmt, sync::Arc};
 pub use filament_contract_model::{
     ArtifactRef, LanguageRef, SemanticProfileRef, SemanticRef, WireRef,
 };
+use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
@@ -121,6 +122,7 @@ fn compare_observations(
     Ok(())
 }
 
+#[implements("FR-016-AC-8")]
 pub(crate) fn validate_proof_consistency<'a>(
     proofs: impl IntoIterator<Item = &'a ValidatedSharedReference>,
 ) -> Result<(), VerificationError> {
@@ -147,6 +149,7 @@ fn encode_reference_key(artifact: &ArtifactRef) -> Result<Vec<u8>, VerificationE
         .map_err(|error| refusal(VerificationErrorCode::InvalidWire, error.to_string()))
 }
 
+#[implements("FR-016-AC-4")]
 pub(crate) fn reference_key(reference: &Value) -> Result<Vec<u8>, VerificationError> {
     decode_artifact_reference(reference).and_then(|artifact| encode_reference_key(&artifact))
 }
@@ -209,6 +212,13 @@ impl SharedReferenceReader {
     ///
     /// # Errors
     /// Returns a typed wire, selection, or evidence-binding refusal.
+    #[implements(
+        "FR-016-AC-1",
+        "FR-016-AC-2",
+        "FR-016-AC-3",
+        "FR-016-AC-5",
+        "FR-016-AC-6"
+    )]
     pub fn read(
         &mut self,
         bytes: &[u8],
