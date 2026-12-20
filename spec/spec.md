@@ -19,7 +19,7 @@ standards_alignment:
 
 ## 1. Purpose
 
-This specification defines the observable behavior of the private E02
+This specification defines the observable behavior of the E02
 compatibility boundary, the VP01 registry/policy qualification slice, the VP02
 native planning contract, the VP03 evidence-assessment contract, the VP04
 bounded native parser portfolio, the proposed bounded production-qualification
@@ -41,7 +41,7 @@ retained reports, and continuous-integration checks in this repository.
 - Actionable prerequisite DAGs that keep required and exhausted work visible.
 - Bounded native runner requests with explicit capabilities, permissions, budgets, and native artifact interfaces.
 - Closed role-specific state, relational, trace, fault, and manual input variants.
-- Strict consumption of an independently accepted shared FS02/FS05 reference packet.
+- Strict consumption of Specification's current shared-reference contract.
 - A heterogeneous parser portfolio plan with property, differential, and manual work.
 - Exact evidence identity, scope, freshness, and result-state assessment.
 - Conservative combination of result and obligation freshness bounds.
@@ -70,9 +70,10 @@ retained reports, and continuous-integration checks in this repository.
 
 ### 2.2 Out of Scope
 
-- Replacement of the accepted shared FS02/FS05 identity and version model.
+- Historical source-map correspondence and explicit migration belong to
+  their owning producer contracts.
 - Acceptance of VP01 or VP02 before their recorded prerequisite and disposition gates close.
-- Public publication of the private E02 contract or reusable-artifact packet.
+- Publication of Verification-owned private evidence or research.
 - Execution of a model checker, fuzzer, fault injector, generated backend, evaluator, or production system.
 - A parser portfolio outside the reviewed bounded syntax profile or a general parser-effectiveness claim.
 - Qualification of every `fsl` command, semantic stage, corpus, caller,
@@ -149,7 +150,7 @@ lives under `integration/`. Criterion-level verification coverage is indexed in
 | FR-013 | Emit an actionable prerequisite DAG | Implemented; verified |
 | FR-014 | Construct exact native runner requests | Implemented; verified |
 | FR-015 | Preserve role-specific verification inputs | Implemented; verified |
-| FR-016 | Read shared references strictly | Implemented; verified |
+| FR-016 | Read shared references strictly | Current shape and proof binding specified; qualification pending |
 | FR-017 | Retain oracle dependence without aggregation | Implemented; verified |
 | FR-018 | Enforce every evidence freshness bound | Implemented; verified |
 | FR-019 | Execute a bounded native parser portfolio | Implemented; automated evidence verified |
@@ -177,7 +178,7 @@ lives under `integration/`. Criterion-level verification coverage is indexed in
 | NFR-007 | Measure the declared production performance budget | Proposed |
 | NFR-008 | Reproduce every qualification identity and result | Proposed |
 | NFR-009 | Deterministic bounded method and ledger accounting | Specified; implementation pending |
-| IT-002 | Independent shared-reference consumer qualification | Implemented; verified |
+| IT-002 | Independent shared-reference consumer qualification | Current consumer qualification pending |
 | IT-004 | FSL production qualification campaign | Proposed |
 | IT-005 | Complete-V1 method and evidence development chain | Specified; implementation pending |
 
@@ -191,9 +192,10 @@ its driving story and each test artifact to the requirement it verifies.
 
 Automated Rust tests verify examples, error paths, exact-binding dimensions,
 native planning, strict shared references, and metamorphic order invariance.
-Fixture validation executes the versioned schema against every JSON fixture.
-The shared-reference integration test uses only the data packet through
-an independent Rust consumer. The process
+Fixture validation exercises current producer output and adjudicates the
+expected refusal of saved historical shapes with named regeneration sources.
+The shared-reference integration test runs current output and refusal data
+through the independent Rust consumer. The process
 boundary is direct and finite; the final report binds a separately supplied
 human disposition to a sealed automated core.
 
@@ -216,11 +218,12 @@ implemented VP02 planning increment, and the implemented VP03
 evidence-assessment increment.
 VP01 acceptance remains gated on a recorded owner/reviewer disposition. VP02
 acceptance remains gated on VP01. VP03 retains its own external acceptance
-dependencies. The E02 and retained FS02/FS05 private-consumer gates are
-accepted by FR-028.
-The breaking draft-2 transition updated
-requirements, tests, fixtures, and retained reports without reinterpreting
-draft-1 evidence.
+dependencies. FR-028 governs public E02 consumption. The current
+shared-reference normalization retains the selected E02, envelope and
+artifact-reference identifiers and declares the breaking package changes.
+Saved evidence remains byte-identical. A producer can reissue current
+records from its authoritative inputs. The current consumer qualifies
+historical shape refusals separately from current positive routes.
 
 The owner accepted VP04's bounded automated groundwork for landing and deferred
 broader `fsl` production qualification to issue #13. FR-022 through FR-027, NFR-007,
@@ -232,8 +235,8 @@ agents' accepted versioned outputs, and leave unavailable producer work blocked.
 
 - RFC 8785, JSON Canonicalization Scheme.
 - ISO/IEC/IEEE 29148, Requirements Engineering.
-- `contracts/e02-draft-2.schema.json`, the private versioned contract packet.
-- `agent-ix/filament-specification`, accepted private shared-reference packet.
+- Verification Contracts, the public E02 schema and Rust package.
+- `agent-ix/filament-specification`, the current shared-reference schema and publication source.
 - `agent-ix/filament-verification#13`, the production-qualification expansion epic.
 - `agent-ix/filament-specification`, accepted complete-V1 method, interface, evidence, and qualification semantics.
 - `agent-ix/filament-verification#34` through `#38` and `agent-ix/filament-analyze#33`, the complete-V1 lane-D development tickets.

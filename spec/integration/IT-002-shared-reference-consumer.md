@@ -5,55 +5,69 @@ type: IT
 relationships:
   - target: "ix://agent-ix/filament-verification/FR-016"
     type: verifies
+  - target: ix://agent-ix/filament-verification/FR-021
+    type: verifies
+  - target: ix://agent-ix/filament-verification/FR-024
+    type: verifies
 ---
 # IT-002: Independent Shared-Reference Consumer Qualification
 
 ## Objective
 
-Verify the E02 Rust reader consumes the exact accepted shared-reference packet
-without executing or importing the producer's validator.
+Qualify the current strict E02 reader and exact proof matching through
+planning, evidence, report and oracle execution.
 
 ## Target Integration
 
-The system under test is the `filament-verification` bounded Rust reader. The target
-is the accepted schema and data-only fixture packet owned by
-`agent-ix/filament-specification` FS02/FS05.
+Verification uses Contracts' generated wire types and offline validator,
+Specification's public inputs, existing IR value objects and the
+Engineering Assurance execution route.
 
 ## Preconditions
 
-- B's consumer-specific JCS and six role findings are resolved in the accepted packet.
-- The packet is consumed through public `filament-verification-contracts`.
+- The consumer and its resolved dependencies use the same reviewed
+  Specification and Contracts releases and an aligned Contract Model.
+- Current producer output and the exact local payloads are available.
 
 ## Inputs
 
-- The exact version-2 amendment schema/fixtures, retained version-1 schema bytes,
-  and B-authored source-map/migration positive/adverse vectors.
-- Locally supplied referenced artifact bytes and B's declared supported versions/features.
+- Current artifact and semantic producer inputs for all six verification
+  roles and the exact local proof context.
+- Historical selector and shape controls, raw duplicate-key and semantic
+  projection controls, real parser execution and disposition evidence, and
+  a frozen corpus and oracle binding with an exact invocation and result.
 
 ## Test Procedure
 
-1. Reject duplicate decoded JSON members before object materialization, then validate every selected positive and adverse vector with B's Rust reader only.
-2. Run B's role-composition, immutable-identity, feature-set, exact-reference, JCS-domain, source-map, and explicit-migration mutations under their selected envelope versions.
-3. Verify the non-circular core digest over the validated automated core alone and refuse byte-digest substitution or a foreign core digest.
-4. Record accepted/refused counts and stable error categories without importing producer code or fetching a network schema.
+1. Exercise raw duplicate, selector, shape, role and projection controls.
+   - IT-002-SC-01: The strict reader returns the specified outcomes before
+     proof generation, including duplicate-selector precedence.
+2. Carry independently validated references into planning, evidence, corpus
+   and oracle execution.
+   - IT-002-SC-02: Reordered features preserve proof matches, changed
+     members fail matching and same-key wire or byte conflicts refuse.
+3. Execute the real bounded parser portfolio and assemble its report.
+   - IT-002-SC-03: Exact evidence seals the report. Changed execution
+     bindings and substituted disposition bytes refuse the affected action.
+4. Exercise exact qualification executable, invocation and result bindings.
+   - IT-002-SC-04: The selected invocation and result contribute. Substituted
+     executable, request, result or source revision refuses before contribution.
 
 ## Expected Results
 
-The consumer accepts every supported exact vector, refuses every adverse vector
-before planning or result matching, and reports no producer-code dependency or
-unmapped B role.
+Record admissions and refusals by route. Historical records remain unchanged.
+Complete qualification requires all four success criteria.
 
 ## Metadata
 
 - Priority: P0
-- Target Integration: FS02/FS05 shared-reference data packet
-- Automation: Rust integration test with data-only fixtures
+- Automation: Rust integration tests and locally executed producer routes.
 
 ## Dependencies
 
-- Verifies [FR-016](../functional/FR-016-read-shared-references-strictly.md).
-- The external representation dependency is satisfied; B's
-  independent reader implementation and qualification remain pending.
+- Verifies [FR-016](../functional/FR-016-read-shared-references-strictly.md),
+  [FR-021](../functional/FR-021-bind-portfolio-report.md) and
+  [FR-024](../functional/FR-024-bind-independent-oracles.md).
 
 ## Traceability
 

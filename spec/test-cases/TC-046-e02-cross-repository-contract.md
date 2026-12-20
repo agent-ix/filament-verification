@@ -10,19 +10,19 @@ relationships:
 
 ## Description
 
-Verify the accepted private E02 draft-2 boundary preserves its complete result
-shape.
+Verify the public E02 draft-2 boundary preserves its complete result shape
+within the Verification evidence owner boundary.
 
 ## Test Procedure
 
-Inspect the interface decision for the accepted owner,
-`filament-verification/e02-draft-2`, and private-only publication boundary. Run
-the Rust contract test with a valid `TechniqueResult`, then remove each required
+Inspect the selected Contracts package and its Specification provider. Check
+the `filament-verification/e02-draft-2` selector and run the public validator
+with a valid `TechniqueResult` carrying current references, then remove each required
 execution, logical, activation, participation, assumptions, adequacy,
 provenance, native-artifact, and oracle-contribution field independently.
 
 ## Expected Results
 
-The interface decision makes no public-schema claim. The complete result is accepted. Every lossy projection is rejected as a
+The complete current result is accepted. Every lossy projection is rejected as a
 schema violation before assessment; no fallback result or reduced finding set is
 emitted.

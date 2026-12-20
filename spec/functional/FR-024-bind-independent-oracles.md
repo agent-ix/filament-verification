@@ -123,6 +123,14 @@ limitations, bounded invocation, and disagreement procedure before execution.
   before a completed result contributes.
 - The accepted Engineering Assurance result SHALL prove direct bounded execution with no
   shell, inherited environment, unbounded stream/deadline, or lost containment failure.
+- When admitting a result, the consumer SHALL match the canonical
+  invocation bytes with the frozen invocation reference's strict proof.
+  The selected invocation's producer descriptor supplies the producer name,
+  version and source revision. The executable proof supplies exact bytes
+  for the existing admission check.
+- The returned typed result SHALL match the exact invocation identity and
+  its producer descriptor. A different invocation, revision, executable or
+  result refuses as `invalid_qualification_oracle_binding`.
 - The planner SHALL preserve unavailable, refused, failed, timed-out,
   malformed-response, containment-failure, and cancelled Engineering Assurance states,
   including their closed reason categories where present, as typed execution findings
@@ -171,6 +179,7 @@ limitations, bounded invocation, and disagreement procedure before execution.
 | FR-024-AC-2 | Independent, shared, derived, and unknown bindings retain exactly their tagged dependence data; a self-produced or unknown-origin expected value, intersecting ancestry, shared exact reference, absent shared group/basis, missing independence evidence, absent/self/cyclic derived source, foreign tagged field, or caller-only independence assertion cannot produce an independent contribution. | Test (TC-041) |
 | FR-024-AC-3 | An execution or comparison result contributes only after the strict-reader-proved Engineering Assurance interface, request identity, result identity, strict-reader-proved executable, and retained corpus projection match. Every non-completed Engineering Assurance state yields a typed execution finding. Agreement supports only the declared relation, and disagreement retains both exact observations with an unresolved outcome while only the exact disagreement procedure may add attribution or bounds. | Test (TC-041) |
 | FR-024-AC-4 | Changing any profile, corpus, guarantee, oracle, executable, Engineering Assurance interface/request/result, comparison procedure, disagreement procedure, projection, input entry, expected relation, dependence, limitation, observation, or prior manifest identity refuses reuse; permuting set-like inputs leaves the JCS manifest or comparison identity unchanged. | Test (TC-041) |
+| FR-024-AC-5 | Reordered required features preserve the selected invocation or executable proof match. A changed feature, different source revision, substituted executable bytes or foreign result refuses binding before contribution. | Test |
 
 ## Error Conditions
 

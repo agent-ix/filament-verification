@@ -12,11 +12,15 @@ relationships:
 
 ## Description
 
-When the contract module loads, the runtime SHALL compile its public validators and derive its exported contract constants from `contracts/e02-draft-2.schema.json`.
+When the contract module loads, Verification SHALL use the public validators
+and exported contract constants derived by Verification Contracts from the
+authoritative E02 schema.
 
 ## Inputs
 
-- The E02 draft-2 schema and exact retained shared-reference draft-2 schema.
+- The E02 draft-2 contract module from Verification Contracts.
+- The exact current shared-reference schema that Contracts obtains from
+  Specification.
 
 ## Outputs
 
@@ -29,7 +33,7 @@ When the contract module loads, the runtime SHALL compile its public validators 
 | FR-002-AC-1 | The exported contract version equals the schema contract-version constant. | Test (TC-003) |
 | FR-002-AC-2 | The exported input, applicability, readiness, execution-status, and logical-outcome vocabularies equal their schema definitions. | Test (TC-003) |
 | FR-002-AC-3 | Duplicate plan task IDs, unknown dependency IDs, and dependency cycles are rejected by explicit cross-record validation. | Test (TC-004) |
-| FR-002-AC-4 | Generated E02 input types resolve their shared artifact envelopes from the retained shared-reference schema; no independently authored E02 copy of the shared artifact-reference field set exists. | Test (TC-028) |
+| FR-002-AC-4 | Generated E02 input types and offline validation resolve the shared ArtifactRef from the same current Specification bytes. Verification obtains the E02 types and validation through the same Contracts package identity. | Test |
 
 ## Dependencies
 
