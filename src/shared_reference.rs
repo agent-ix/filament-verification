@@ -176,7 +176,7 @@ pub(crate) fn reference_sequence_matches(
 }
 
 fn decode_artifact_reference(reference: &Value) -> Result<ArtifactRef, VerificationError> {
-    if !reference.as_object().is_some_and(|value| value.len() == 3)
+    if reference.as_object().is_none_or(|value| value.len() != 3)
         || reference["wireVersion"] != ENVELOPE_VERSION
         || reference["kind"] != "artifact"
     {

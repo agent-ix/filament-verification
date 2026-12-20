@@ -365,21 +365,6 @@ pub fn record_qualification_disagreement(
         "review-procedure",
         validated_references,
     )?;
-    let sorted_strings = |field: &str| -> Result<Value, VerificationError> {
-        let values = response[field]
-            .as_array()
-            .ok_or_else(|| invalid_binding("disagreement result member is not an array", field))?;
-        let sorted = values
-            .iter()
-            .map(|value| {
-                value
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| invalid_binding("disagreement result member is not text", field))
-            })
-            .collect::<Result<BTreeSet<_>, _>>()?;
-        Ok(json!(sorted))
-    };
     let value = json!({
         "contractVersion": wire::CONTRACT_VERSION,
         "schemaVersion": "filament-verification.qualification-disagreement/v1",
@@ -390,8 +375,8 @@ pub fn record_qualification_disagreement(
         "comparisonIdentity": comparison_identity,
         "procedureRef": response["procedureRef"],
         "resultRef": result_ref,
-        "attributions": sorted_strings("attributions")?,
-        "bounds": sorted_strings("bounds")?
+        "attributions": disagreement_items(&response, "attributions")?,
+        "bounds": disagreement_items(&response, "bounds")?
     });
     validate_schema_definition("QualificationOracleDisagreementRecord", &value).map_err(
         |error| {
@@ -402,6 +387,22 @@ pub fn record_qualification_disagreement(
         },
     )?;
     serde_json::from_value(value).map_err(encoding_refusal)
+}
+
+fn disagreement_items<'a>(
+    response: &'a Value,
+    field: &str,
+) -> Result<BTreeSet<&'a str>, VerificationError> {
+    response[field]
+        .as_array()
+        .ok_or_else(|| invalid_binding("disagreement result member is not an array", field))?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| invalid_binding("disagreement result member is not text", field))
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy)]
