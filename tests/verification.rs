@@ -520,7 +520,9 @@ fn tc_006_rejects_an_unhandled_fixture_and_ci_runs_validation_first() {
             .extension()
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| matches!(extension, "yml" | "yaml"));
-        if !is_workflow {
+        // AD-002 exempts the contributor agreement check by name: it must answer
+        // pull request and comment events and runs no build.
+        if !is_workflow || path.file_name().is_some_and(|name| name == "cla.yml") {
             continue;
         }
         let configuration = fs::read_to_string(&path).expect("workflow configuration");

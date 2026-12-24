@@ -38,7 +38,7 @@ cargo build --locked
 ## The five contracts
 
 The public `filament-verification-contracts` crate defines and validates all
-five E02 contracts. [E02 schema](https://github.com/agent-ix/filament-verification-contracts/blob/v0.3.1/contracts/e02-draft-2.schema.json)
+five E02 contracts. [E02 schema](https://github.com/agent-ix/filament-verification-contracts/blob/main/contracts/e02-draft-2.schema.json)
 
 | Contract | What it says |
 |---|---|
