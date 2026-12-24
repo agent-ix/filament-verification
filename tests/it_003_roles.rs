@@ -521,8 +521,8 @@ fn it_003_fault_and_trace_results_follow_the_executed_checks() {
 
     // No date is authored into the policy, so the run date does not expire it.
     for produced_at in [PRODUCED_AT, "2036-12-24T12:00:00Z"] {
-        let dated = run_bounded_portfolio("it-003", produced_at, &catalog())
-            .expect("dated portfolio");
+        let dated =
+            run_bounded_portfolio("it-003", produced_at, &catalog()).expect("dated portfolio");
         assert_eq!(dated["plan"]["policyRef"]["freshness"], "current");
         assert!(fault_task_allowed(&dated));
     }
