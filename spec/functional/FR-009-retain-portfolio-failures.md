@@ -26,13 +26,36 @@ relationships:
 
 When the bounded local portfolio executes a catalog check, the portfolio runner SHALL return a schema-valid `TechniqueResult` for a satisfied property, a violated property, or a failed execution.
 
+## Behavior
+
+- The portfolio runner SHALL inject one fault into the catalog adapter by
+  removing one named method from its output, and SHALL run the parity check
+  against the faulted output.
+- The portfolio runner SHALL bind the fault description to a property of input
+  kind `fault`, carrying `faultModelRef`, the mitigation oracle reference and
+  the requested injection site
+  ([FR-015](./FR-015-preserve-role-specific-inputs.md)). The injection alters
+  only an in-process copy of adapter output, so the runner supplies the three
+  fault safety prerequisites itself.
+- The portfolio runner SHALL record the checks it executed, in execution order,
+  with their execution status and whether each passed, and SHALL bind that
+  record to a property of input kind `trace`, carrying `traceRef`, the clock
+  profile and the completion statement.
+- The report SHALL carry an `artifacts` array of `{reference, payload}` entries,
+  one for each distinct reference of role `review-procedure`, `oracle`,
+  `observation`, `fault-model` or `trace` that the report names. `payload` is
+  the exact text whose bytes the strict reader accepted for that reference.
+- The portfolio runner SHALL NOT emit a `review-disposition`; the external
+  caller supplies it ([FR-021](./FR-021-bind-portfolio-report.md)).
+
 ## Inputs
 
 - Source revision, production time, pinned catalog snapshot, and catalog adapter.
 
 ## Outputs
 
-- A bounded portfolio report containing a plan, three results, effort observations, an assessment, and claim limits.
+- A bounded portfolio report containing a plan, five results, the producer
+  artifacts, effort observations, an assessment, and claim limits.
 
 ## Acceptance Criteria
 
@@ -43,7 +66,10 @@ When the bounded local portfolio executes a catalog check, the portfolio runner 
 | FR-009-AC-3 | A parity mismatch returns a completed result with logical outcome violated and an assessed violated obligation. | Test (TC-019) |
 | FR-009-AC-4 | An adapter exception returns failed results with logical outcome not-evaluated and assessed failed obligations. | Test (TC-019) |
 | FR-009-AC-5 | The manual inspection result remains not-run until a verification owner supplies a disposition. | Test (TC-020) |
-| FR-009-AC-6 | The report's claim limit states that no external method, parser, fault, or human review is claimed. | Inspection (TC-020) |
+| FR-009-AC-6 | The report's claim limit states that the only fault exercised is one injected in-process adapter fault, and that no external method, parser, external fault tool, or human review is claimed. | Inspection (TC-020) |
+| FR-009-AC-7 | The fault result is satisfied only when the parity check reports the removed method as missing; a fault that cannot be injected returns a failed execution with logical outcome not-evaluated. | Test (TC-053) |
+| FR-009-AC-8 | The trace payload lists the executed checks in order with their outcomes, and the trace result is not-evaluated when any recorded check failed to execute. | Test (TC-053) |
+| FR-009-AC-9 | Every `review-procedure`, `oracle`, `observation`, `fault-model` and `trace` reference in the report has exactly one artifact entry, and the strict reader accepts that reference with the entry's payload bytes. | Test (TC-053) |
 
 ## Dependencies
 

@@ -67,7 +67,7 @@ public provider, fresh producer output and exact proof binding.
 | FR-006 | FR-006-AC-1..6 | TC-012, TC-013, TC-014, TC-031 | 🚧 Current proof qualification pending |
 | FR-007 | FR-007-AC-1..5 | TC-014, TC-015 | ✅ Complete |
 | FR-008 | FR-008-AC-1..4 | TC-016, TC-017 | ✅ Complete |
-| FR-009 | FR-009-AC-1..6 | TC-018, TC-019, TC-020 | ✅ Complete |
+| FR-009 | FR-009-AC-1..9 | TC-018, TC-019, TC-020, TC-053 | ✅ Complete |
 | FR-010 | FR-010-AC-1..2 | TC-010, TC-024 | ✅ Complete |
 | FR-011 | FR-011-AC-1..2 | TC-024 | ✅ Complete |
 | FR-012 | FR-012-AC-1..2 | TC-025 | ✅ Complete |
@@ -179,6 +179,7 @@ public provider, fresh producer output and exact proof binding.
 | TC-050 | Semantic evidence graph integrity | Property | P0 | FR-032-AC-1..FR-032-AC-3, FR-032-CON-1..FR-032-CON-2 | ✅ Passed |
 | TC-051 | Complete-V1 176-row qualification ledger | Property | P0 | FR-034-AC-1..FR-034-AC-3, FR-034-CON-1..FR-034-CON-3, NFR-009 | ✅ Passed |
 | TC-052 | Immutable counterexample lineage and replay | Property | P0 | FR-033-AC-1..FR-033-AC-3 | ✅ Passed |
+| TC-053 | Portfolio producer artifacts read by the strict consumer | Integration | P0 | FR-009-AC-7..FR-009-AC-9, FR-017-AC-1..FR-017-AC-2 | ✅ Passed |
 
 ## Option Permutation Matrix
 

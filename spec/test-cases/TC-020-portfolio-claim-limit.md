@@ -22,6 +22,6 @@ ownership, sufficiency decision, and claim-limit text.
 ## Expected Results
 
 The inspection result is not-run and incomplete, no sufficiency decision is
-made, and the claim limit excludes external methods, parsers, faults, and human
-review.
+made, and the claim limit names the one injected in-process adapter fault and
+excludes external methods, parsers, external fault tools, and human review.
 
