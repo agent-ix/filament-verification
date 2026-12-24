@@ -88,7 +88,14 @@ pub fn run_bounded_portfolio_with_adapter<F>(
 where
     F: Fn(&Value) -> Result<Value, VerificationError>,
 {
-    run_portfolio(source_revision, produced_at, catalog, adapter).map(|(report, _)| report)
+    run_portfolio(
+        source_revision,
+        produced_at,
+        catalog,
+        &selection_policy(source_revision),
+        adapter,
+    )
+    .map(|(report, _)| report)
 }
 
 /// The report together with the proofs its published plan was built from.
@@ -96,6 +103,7 @@ fn run_portfolio<F>(
     source_revision: &str,
     produced_at: &str,
     catalog: &Value,
+    policy: &Value,
     adapter: F,
 ) -> Result<(Value, Vec<ValidatedSharedReference>), VerificationError>
 where
@@ -110,7 +118,7 @@ where
     let (properties, run_ref) = build_properties(source_revision, &source_digest)?;
     let plan_over = |planned: &[Value], trace: Option<&str>| {
         build_portfolio_plan(
-            source_revision,
+            policy,
             produced_at,
             planned,
             catalog,
@@ -435,18 +443,11 @@ fn build_properties(
     Ok((properties, run_ref))
 }
 
-fn build_portfolio_plan(
-    source_revision: &str,
-    produced_at: &str,
-    properties: &[Value],
-    catalog: &Value,
-    fault_model: &str,
-    target_present: bool,
-    trace: Option<&str>,
-) -> Result<(Value, Vec<ValidatedSharedReference>, RetainedArtifacts), VerificationError> {
-    let policy = json!({
-        "contractVersion": contract_version(), "kind": "SelectionPolicy", "policyId": "POLICY-LOCAL-CATALOG-PORTFOLIO", "version": "1",
-        "validUntil": "2026-10-07T00:00:00Z", "sourceRef": artifact_ref("source", "policy:local-catalog-portfolio", source_revision),
+/// The selection policy, fixed by the source revision (FR-009).
+fn selection_policy(source_revision: &str) -> Value {
+    json!({
+        "contractVersion": contract_version(), "kind": "SelectionPolicy", "policyId": "POLICY-LOCAL-CATALOG-PORTFOLIO", "version": "2",
+        "sourceRef": artifact_ref("source", "policy:local-catalog-portfolio", source_revision),
         "provenance": {"kind": "project-authored", "standardDerived": false, "rights": "AGPL-3.0-or-later"},
         "rules": [
             {"ruleId": "fixed-parity", "priority": "required", "explanation": "Compare every field with the pinned existing behavior."},
@@ -455,7 +456,18 @@ fn build_portfolio_plan(
             {"ruleId": "injected-fault-detection", "priority": "required", "explanation": "Require the parity check to detect one injected adapter fault."},
             {"ruleId": "check-trace", "priority": "recommended", "explanation": "Retain the ordered checks this run executed."},
         ],
-    });
+    })
+}
+
+fn build_portfolio_plan(
+    policy: &Value,
+    produced_at: &str,
+    properties: &[Value],
+    catalog: &Value,
+    fault_model: &str,
+    target_present: bool,
+    trace: Option<&str>,
+) -> Result<(Value, Vec<ValidatedSharedReference>, RetainedArtifacts), VerificationError> {
     let capabilities = vec![
         capability("CAP-LOCAL-UNIT", "unit-testing", "state", false),
         capability(
@@ -1024,17 +1036,50 @@ mod tests {
     use super::*;
     use crate::shared_reference::validate_proof_consistency;
 
+    fn catalog() -> Value {
+        current_specimen(
+            serde_json::from_str(include_str!("../fixtures/quoin-catalog-export.json"))
+                .expect("catalog fixture"),
+        )
+    }
+
+    #[trace("TC-053", "FR-009-AC-7")]
+    #[test]
+    fn a_fault_the_plan_does_not_permit_is_not_run() {
+        let mut policy = selection_policy("it-003");
+        policy["validUntil"] = json!("2026-09-01T00:00:00Z");
+        let (report, _) = run_portfolio(
+            "it-003",
+            "2026-09-07T12:00:00Z",
+            &catalog(),
+            &policy,
+            adapt_quoin_catalog,
+        )
+        .expect("stale policy portfolio");
+        assert_eq!(report["plan"]["policyRef"]["freshness"], "stale");
+        assert!(!fault_task_permitted(&report["plan"]).expect("plan tasks"));
+        assert_eq!(report["results"][3]["execution"]["status"], "not-run");
+        assert_eq!(report["results"][3]["logical"]["outcome"], "not-evaluated");
+        assert_eq!(report["results"][4]["logical"]["outcome"], "not-evaluated");
+        let trace = arrays_field(&report, "artifacts", "report")
+            .expect("artifacts")
+            .iter()
+            .find(|artifact| artifact["reference"]["value"]["kind"] == "trace")
+            .and_then(|artifact| artifact["payload"].as_str())
+            .expect("trace payload");
+        let trace: Value = serde_json::from_str(trace).expect("trace JSON");
+        assert_eq!(trace["events"][2]["execution"], "not-run");
+    }
+
     #[trace("TC-053", "FR-016-AC-8")]
     #[test]
     fn published_plan_proofs_agree_with_emitted_bytes() {
-        let catalog = current_specimen(
-            serde_json::from_str(include_str!("../fixtures/quoin-catalog-export.json"))
-                .expect("catalog fixture"),
-        );
+        let catalog = catalog();
         let (report, mut proofs) = run_portfolio(
             "it-003",
             "2026-09-07T12:00:00Z",
             &catalog,
+            &selection_policy("it-003"),
             adapt_quoin_catalog,
         )
         .expect("portfolio");

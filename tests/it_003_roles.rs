@@ -46,7 +46,7 @@ const PRODUCED: [&str; 5] = [
     "fault-model",
     "trace",
 ];
-const PRODUCED_AT: &str = "2026-09-07T12:00:00Z";
+const PRODUCED_AT: &str = "2026-12-24T12:00:00Z";
 
 fn catalog() -> Value {
     current_specimen(
@@ -473,7 +473,7 @@ fn it_003_shared_and_derived_portfolio_results_are_correlated() {
     );
 }
 
-#[trace("TC-053", "FR-009-AC-7", "FR-009-AC-8")]
+#[trace("TC-053", "FR-009-AC-7", "FR-009-AC-8", "FR-009-AC-11")]
 #[test]
 fn it_003_fault_and_trace_results_follow_the_executed_checks() {
     let events = |report: &Value| {
@@ -519,14 +519,13 @@ fn it_003_fault_and_trace_results_follow_the_executed_checks() {
     assert!(!fault_task_allowed(&lost));
     assert!(fault_task_allowed(&report));
 
-    // The selection policy has expired, so the plan blocks the fault task.
-    let stale = run_bounded_portfolio("it-003", "2026-10-08T00:00:00Z", &catalog())
-        .expect("stale policy portfolio");
-    assert!(!fault_task_allowed(&stale));
-    assert_eq!(stale["results"][3]["execution"]["status"], "not-run");
-    assert_eq!(stale["results"][3]["logical"]["outcome"], "not-evaluated");
-    assert_eq!(stale["results"][4]["logical"]["outcome"], "not-evaluated");
-    assert_eq!(events(&stale)[2]["execution"], "not-run");
+    // No date is authored into the policy, so the run date does not expire it.
+    for produced_at in [PRODUCED_AT, "2036-12-24T12:00:00Z"] {
+        let dated =
+            run_bounded_portfolio("it-003", produced_at, &catalog()).expect("dated portfolio");
+        assert_eq!(dated["plan"]["policyRef"]["freshness"], "current");
+        assert!(fault_task_allowed(&dated));
+    }
 
     let failed = run_bounded_portfolio_with_adapter("it-003", PRODUCED_AT, &catalog(), |_| {
         Err(VerificationError::new(
