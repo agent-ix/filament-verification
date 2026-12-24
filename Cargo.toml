@@ -30,6 +30,11 @@ path = "tests/parser_portfolio.rs"
 required-features = ["native-process-test-fixture"]
 
 [[test]]
+name = "it_003_roles"
+path = "tests/it_003_roles.rs"
+required-features = ["native-process-test-fixture"]
+
+[[test]]
 name = "report"
 path = "tests/report.rs"
 required-features = ["native-process-test-fixture"]

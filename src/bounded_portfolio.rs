@@ -671,8 +671,8 @@ where
     };
     let target = target.ok_or_else(not_injected)?;
     let faulted = |value: &Value| {
-        let mut adapted = adapter(value)?;
-        let techniques = adapted
+        let mut output = adapter(value)?;
+        let techniques = output
             .get_mut("techniques")
             .and_then(Value::as_array_mut)
             .ok_or_else(not_injected)?;
@@ -681,7 +681,7 @@ where
         if techniques.len() == before {
             return Err(not_injected());
         }
-        Ok(adapted)
+        Ok(output)
     };
     let (_, findings) = check_catalog_parity(catalog, &faulted)?;
     let missing = format!("missing adapted technique {target}");
