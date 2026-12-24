@@ -25,8 +25,9 @@ use crate::evidence::assess_evidence;
 use crate::measurement::{measurement_observation, record_measurement_series};
 use crate::native_process::{NativeProcessExecutor, NativeProcessOutput, NativeProcessRequest};
 use crate::shared_reference::{
-    ValidatedSharedReference, parse_strict_bounded_json, reference_matches,
-    validate_proof_consistency,
+    ARTIFACT_VERSION, ArtifactExpectation, ArtifactRef, ENVELOPE_VERSION, ReferenceExpectation,
+    ReferenceSupport, SharedReferenceReader, ValidatedSharedReference, parse_strict_bounded_json,
+    reference_matches, validate_proof_consistency,
 };
 
 const MAX_PARSER_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
@@ -93,6 +94,18 @@ pub struct ParserPortfolioRequest {
     pub adverse_context: Value,
     /// Result context for the separately retained manual disposition task.
     pub manual_context: Value,
+    /// Replaces each automated context's contributions with an oracle and an
+    /// observation produced by the execution.
+    pub observe_run: bool,
+}
+
+const RUN_WIRE: &str = "filament-verification/parser-portfolio-run-v1";
+
+/// What one execution produced besides its schema-closed record.
+#[derive(Debug, Default)]
+struct RunObservations {
+    proofs: Vec<ValidatedSharedReference>,
+    artifacts: Vec<Value>,
 }
 
 /// Independently selected evidence for a local parser execution.
@@ -129,6 +142,7 @@ impl ParserPortfolioSelection {
 pub struct MeasuredParserPortfolio {
     selection: ParserPortfolioSelection,
     validated_references: Vec<ValidatedSharedReference>,
+    run_artifacts: Vec<Value>,
     execution: Value,
     measurements: Value,
     assessed_at: String,
@@ -139,6 +153,13 @@ impl MeasuredParserPortfolio {
     #[must_use]
     pub const fn selection(&self) -> &ParserPortfolioSelection {
         &self.selection
+    }
+
+    /// `{reference, payload}` for each oracle and observation that the last
+    /// retained execution produced; empty unless the request observed the run.
+    #[must_use]
+    pub fn run_artifacts(&self) -> &[Value] {
+        &self.run_artifacts
     }
 
     /// The last retained complete-run record.
@@ -209,20 +230,20 @@ pub fn collect_parser_portfolio_measurements(
         )?);
 
         let started = Instant::now();
-        let complete = execute_parser_portfolio(executor, request, validated_references);
+        let complete = execute_observed(executor, request, validated_references);
         observations.push(timed_observation(
             &format!("complete-{repetition}"),
             "complete-run",
             repetition,
             started,
-            complete.as_ref(),
+            complete.as_ref().map(|(execution, _)| execution),
         )?);
         match complete {
             Ok(execution) => last_execution = Some(execution),
             Err(error) => last_complete_error = Some(error),
         }
     }
-    let execution = last_execution.ok_or_else(|| {
+    let (execution, run) = last_execution.ok_or_else(|| {
         let mut error = invalid_input(
             "all complete parser-portfolio repetitions failed before producing a record",
         );
@@ -243,7 +264,12 @@ pub fn collect_parser_portfolio_measurements(
     )?;
     Ok(MeasuredParserPortfolio {
         selection: request.selection.clone(),
-        validated_references: validated_references.to_vec(),
+        validated_references: validated_references
+            .iter()
+            .cloned()
+            .chain(run.proofs)
+            .collect(),
+        run_artifacts: run.artifacts,
         execution,
         measurements,
         assessed_at: request.produced_at.clone(),
@@ -294,6 +320,14 @@ pub fn execute_parser_portfolio(
     request: &ParserPortfolioRequest,
     validated_references: &[ValidatedSharedReference],
 ) -> Result<Value, VerificationError> {
+    execute_observed(executor, request, validated_references).map(|(record, _)| record)
+}
+
+fn execute_observed(
+    executor: &NativeProcessExecutor,
+    request: &ParserPortfolioRequest,
+    validated_references: &[ValidatedSharedReference],
+) -> Result<(Value, RunObservations), VerificationError> {
     validate_selected_sources(request)?;
     validate_execution_selection(executor, request, validated_references)?;
     validate_portfolio_tasks(request)?;
@@ -306,13 +340,23 @@ pub fn execute_parser_portfolio(
     commands.extend(adverse_commands);
     runs.extend(adverse_runs);
     let manual = manual_technique_result(&request.manual_context, &request.produced_at)?;
-    let results = vec![direct, roundtrip, adverse, manual];
+    let mut results = vec![direct, roundtrip, adverse, manual];
+    let run = if request.observe_run {
+        observe_results(request, &mut results)?
+    } else {
+        RunObservations::default()
+    };
     let packet = json!({
         "asOf": request.produced_at,
         "inventory": request.plan.get("inventory").cloned().unwrap_or_else(|| json!([])),
         "results": results,
     });
-    let assessment = assess_evidence(&packet, validated_references)?;
+    let proofs = validated_references
+        .iter()
+        .chain(&run.proofs)
+        .cloned()
+        .collect::<Vec<_>>();
+    let assessment = assess_evidence(&packet, &proofs)?;
     let record = json!({
         "schemaVersion": "filament-verification.vp04-execution/v1",
         "executionId": request.execution_id,
@@ -325,7 +369,93 @@ pub fn execute_parser_portfolio(
         "sufficiencyDecision": "not-made",
     });
     validate_schema_definition("Vp04ParserPortfolioExecution", &record)?;
-    Ok(record)
+    Ok((record, run))
+}
+
+/// Binds each decided automated result to an observation of that same result.
+/// `results` is in direct, roundtrip, adverse, manual order.
+#[implements("FR-019-AC-8")]
+fn observe_results(
+    request: &ParserPortfolioRequest,
+    results: &mut [Value],
+) -> Result<RunObservations, VerificationError> {
+    let mut support = ReferenceSupport::default();
+    support
+        .wire_versions
+        .entry(RUN_WIRE.to_owned())
+        .or_default()
+        .insert("1".to_owned());
+    let mut reader = SharedReferenceReader::new(support);
+    let mut run = RunObservations::default();
+    let oracles = [
+        "oracle:parser-parse-response",
+        "oracle:parser-roundtrip-stability",
+        "oracle:parser-syntax-diagnostic",
+    ];
+    for (result, oracle) in results.iter_mut().zip(oracles) {
+        if !matches!(
+            result["logical"]["outcome"].as_str(),
+            Some("satisfied" | "violated")
+        ) {
+            result["oracleContributions"] = json!([]);
+            continue;
+        }
+        let result_id = result["resultId"]
+            .as_str()
+            .ok_or_else(|| invalid_input("portfolio result ID is absent"))?;
+        let observation = serde_json::to_string(&json!({
+            "resultId": result_id,
+            "execution": result["execution"], "logical": result["logical"],
+            "participation": result["participation"],
+            "nativeArtifacts": result["nativeArtifacts"],
+        }))
+        .map_err(|error| {
+            VerificationError::new(VerificationErrorCode::InvalidJson, error.to_string())
+        })?;
+        let oracle_ref = run_reference("oracle", &format!("{oracle}@{}", request.execution_id));
+        let observation_ref = run_reference(
+            "observation",
+            &format!("observation:{result_id}@{}", request.execution_id),
+        );
+        for (reference, payload) in [
+            (&oracle_ref, include_str!("parser_portfolio.rs").to_owned()),
+            (&observation_ref, observation),
+        ] {
+            let selected: ArtifactRef = serde_json::from_value(reference["value"].clone())
+                .map_err(|error| invalid_input(error.to_string()))?;
+            run.proofs.push(reader.read(
+                reference.to_string().as_bytes(),
+                &ReferenceExpectation::Artifact(ArtifactExpectation {
+                    reference: selected,
+                    bytes: Some(payload.as_bytes().to_vec()),
+                }),
+            )?);
+            run.artifacts
+                .push(json!({"reference": reference, "payload": payload}));
+        }
+        result["oracleContributions"] = json!([{
+            "contributionId": "primary",
+            "oracleRef": oracle_ref,
+            "observationRef": observation_ref,
+            "relation": "shared",
+            "dependenceGroupId": format!("parser-portfolio:{}", request.execution_id),
+        }]);
+    }
+    Ok(run)
+}
+
+fn run_reference(role: &str, identity: &str) -> Value {
+    json!({
+        "wireVersion": ENVELOPE_VERSION,
+        "kind": "artifact",
+        "value": {
+            "refVersion": ARTIFACT_VERSION, "kind": role,
+            "authority": "github.com/agent-ix/filament-verification",
+            "identity": identity,
+            "wire": {"identity": RUN_WIRE, "version": "1"},
+            "language": null, "semanticProfile": null, "requiredFeatures": [],
+        },
+    })
 }
 
 #[implements("FR-019-AC-7")]
@@ -386,7 +516,7 @@ fn validate_execution_selection(
 fn selected_artifact<'a>(
     proof: &'a ValidatedSharedReference,
     role: &str,
-) -> Result<(&'a crate::shared_reference::ArtifactRef, &'a [u8]), VerificationError> {
+) -> Result<(&'a ArtifactRef, &'a [u8]), VerificationError> {
     proof
         .artifact()
         .filter(|(artifact, _)| artifact.kind == role)

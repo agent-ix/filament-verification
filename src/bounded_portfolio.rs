@@ -5,6 +5,7 @@
 
 use std::time::Instant;
 
+use ix_trace_rs::implements;
 use serde_json::{Map, Value, json};
 
 use crate::catalog::{adapt_quoin_catalog, by_technique_id};
@@ -26,7 +27,26 @@ const PRODUCER: &str = "filament-verification-local-portfolio";
 const ADAPTER: &str = "native-rust";
 const MANUAL_PROCEDURE: &str =
     "A human owner decides whether the provisional boundary is accepted.";
-const SELECTIONS: [(&str, &str, &str); 3] = [
+const FAULT_PROPERTY: &str = "LOCAL-CATALOG-FAULT";
+const FAULT_SITE: &str = "catalog adapter output";
+const CLOCK_PROFILE: &str = "event-indexed";
+const TRACE_COMPLETION: &str = "every executed portfolio check is recorded in order";
+/// The oracle that decides parity and that the fault property binds.
+const PARITY_ORACLE: &str = "oracle:catalog-parity-check";
+const FAULT_PREREQUISITES: [(&str, &str); 3] = [
+    ("environment-authorization", "non-production-fault-scope"),
+    ("injection-binding", "confirmed-injection-site"),
+    ("observation-binding", "independent-effect-observation"),
+];
+const PRODUCED_ROLES: [&str; 5] = [
+    "review-procedure",
+    "oracle",
+    "observation",
+    "fault-model",
+    "trace",
+];
+const ORACLE_SOURCE: &str = include_str!("bounded_portfolio.rs");
+const SELECTIONS: [(&str, &str, &str); 5] = [
     ("LOCAL-CATALOG-PARITY", "unit-testing", "required"),
     (
         "LOCAL-CATALOG-PERMUTATION",
@@ -34,7 +54,12 @@ const SELECTIONS: [(&str, &str, &str); 3] = [
         "recommended",
     ),
     ("LOCAL-HUMAN-REVIEW", "inspection", "required"),
+    ("LOCAL-CATALOG-FAULT", "fault-injection", "required"),
+    ("LOCAL-CHECK-TRACE", "runtime-monitoring", "recommended"),
 ];
+
+/// Envelopes paired with the exact payload text the strict reader accepts.
+type RetainedArtifacts = Vec<(Value, String)>;
 
 /// Runs the local bounded portfolio at an explicit source revision and timestamp.
 ///
@@ -63,35 +88,206 @@ pub fn run_bounded_portfolio_with_adapter<F>(
 where
     F: Fn(&Value) -> Result<Value, VerificationError>,
 {
+    run_portfolio(source_revision, produced_at, catalog, adapter).map(|(report, _)| report)
+}
+
+/// The report together with the proofs its published plan was built from.
+fn run_portfolio<F>(
+    source_revision: &str,
+    produced_at: &str,
+    catalog: &Value,
+    adapter: F,
+) -> Result<(Value, Vec<ValidatedSharedReference>), VerificationError>
+where
+    F: Fn(&Value) -> Result<Value, VerificationError>,
+{
     let source_digest = validate_portfolio_inputs(source_revision, produced_at, catalog)?;
+    let target = fault_target(catalog)?;
+    let target_present = target
+        .as_deref()
+        .is_some_and(|target| adapter_output_holds(catalog, &adapter, target));
+    let fault_model = fault_model_payload(target.as_deref())?;
     let (properties, run_ref) = build_properties(source_revision, &source_digest)?;
-    let plan = build_portfolio_plan(source_revision, produced_at, &properties, catalog)?;
-    let parity = observe(|| check_catalog_parity(catalog, &adapter));
-    let permutation = observe(|| check_permutation_invariance(catalog, &adapter));
-    let results = build_results(
+    let plan_over = |planned: &[Value], trace: Option<&str>| {
+        build_portfolio_plan(
+            source_revision,
+            produced_at,
+            planned,
+            catalog,
+            &fault_model,
+            target_present,
+            trace,
+        )
+    };
+    // The gate is read before any check runs, so no trace exists for it yet.
+    let fault_gate = properties
+        .iter()
+        .filter(|property| property["propertyId"] == FAULT_PROPERTY)
+        .cloned()
+        .collect::<Vec<_>>();
+    let fault_permitted = fault_task_permitted(&plan_over(&fault_gate, None)?.0)?;
+
+    let mut log = CheckLog::default();
+    let parity = log.run("catalog-parity", || check_catalog_parity(catalog, &adapter));
+    let permutation = log.run("catalog-permutation", || {
+        check_permutation_invariance(catalog, &adapter)
+    });
+    let fault = match target.as_deref().filter(|_| target_present) {
+        Some(_) if !fault_permitted => log.skip(
+            "injected-fault-detection",
+            "the plan does not permit the fault task",
+        ),
+        Some(target) => log.run("injected-fault-detection", || {
+            check_fault_detection(catalog, &adapter, target)
+        }),
+        None => log.run("injected-fault-detection", || Err(fault_not_injected())),
+    };
+    let trace = observe(|| check_trace_complete(&log));
+    let (plan, plan_references, mut retained) =
+        plan_over(&properties, Some(&trace_payload(&log)?))?;
+    let mut results = build_results(
         &properties,
         produced_at,
         source_revision,
         &run_ref,
-        &parity,
-        &permutation,
+        [&parity, &permutation, &fault, &trace],
     )?;
+    declare_dependence(&mut results, source_revision)?;
     for result in &results {
         validate_schema_definition("TechniqueResult", result)?;
     }
-    let evidence_references = validate_portfolio_result_references(&results)?;
+    let (evidence_references, result_artifacts) = validate_portfolio_result_references(&results)?;
+    retained.extend(result_artifacts);
     let assessment = assess_evidence(
         &json!({"inventory": properties, "results": results, "asOf": produced_at}),
         &evidence_references,
     )?;
-    Ok(json!({
+    let report = json!({
         "schemaVersion": "filament-verification/local-portfolio-report/v1",
-        "claimLimit": "Actual local adapter checks only; no external method, parser, fault, or human review is claimed.",
+        "claimLimit": "Actual local adapter checks and one injected in-process adapter fault only; no external method, parser, external fault tool, or human review is claimed.",
         "sourceRevision": source_revision, "producedAt": produced_at,
         "setupEffort": {"kind": "one-time", "measuredSeparatelyIn": "docs/evaluation-report.md"},
-        "runEffort": {"unitMilliseconds": parity.elapsed_milliseconds, "metamorphicMilliseconds": permutation.elapsed_milliseconds, "manual": "pending verification-owner"},
+        "runEffort": {"unitMilliseconds": parity.elapsed_milliseconds, "metamorphicMilliseconds": permutation.elapsed_milliseconds, "faultMilliseconds": fault.elapsed_milliseconds, "manual": "pending verification-owner"},
         "plan": plan, "results": results, "assessment": assessment,
-    }))
+        "artifacts": produced_artifacts(retained),
+    });
+    Ok((report, plan_references))
+}
+
+/// Checks in the order they finished.
+#[derive(Default)]
+struct CheckLog {
+    entries: Vec<(&'static str, &'static str, bool)>,
+}
+
+impl CheckLog {
+    fn run<F>(&mut self, check: &'static str, run: F) -> Observation
+    where
+        F: FnOnce() -> Result<(bool, String), VerificationError>,
+    {
+        self.record(check, observe(run))
+    }
+
+    fn skip(&mut self, check: &'static str, reason: &str) -> Observation {
+        self.record(
+            check,
+            Observation {
+                execution_status: "not-run",
+                passed: false,
+                detail: reason.to_owned(),
+                elapsed_milliseconds: 0.0,
+            },
+        )
+    }
+
+    fn record(&mut self, check: &'static str, observation: Observation) -> Observation {
+        self.entries
+            .push((check, observation.execution_status, observation.passed));
+        observation
+    }
+}
+
+fn adapter_output_holds<F>(catalog: &Value, adapter: &F, target: &str) -> bool
+where
+    F: Fn(&Value) -> Result<Value, VerificationError>,
+{
+    adapter(catalog).is_ok_and(|output| {
+        output["techniques"].as_array().is_some_and(|techniques| {
+            techniques
+                .iter()
+                .any(|technique| technique["techniqueId"] == target)
+        })
+    })
+}
+
+fn fault_task_permitted(plan: &Value) -> Result<bool, VerificationError> {
+    let task_id = verification_task_id(FAULT_PROPERTY, "fault-injection");
+    Ok(arrays_field(plan, "tasks", "portfolio plan")?
+        .iter()
+        .any(|task| task["taskId"] == task_id.as_str() && task["invocationAllowed"] == true))
+}
+
+/// Replaces the per-result default where results share an oracle or derive from
+/// each other.
+#[implements("FR-009-AC-10")]
+fn declare_dependence(results: &mut [Value], revision: &str) -> Result<(), VerificationError> {
+    for result in results.iter_mut() {
+        let checks_parity =
+            result["resultId"] == "RESULT-LOCAL-UNIT" || result["resultId"] == "RESULT-LOCAL-FAULT";
+        if checks_parity
+            && let Some(primary) = result
+                .pointer_mut("/oracleContributions/0")
+                .and_then(Value::as_object_mut)
+        {
+            primary.insert(
+                "oracleRef".to_owned(),
+                artifact_ref("oracle", PARITY_ORACLE, revision),
+            );
+            primary.insert("relation".to_owned(), json!("shared"));
+            primary.insert(
+                "dependenceGroupId".to_owned(),
+                json!("catalog-parity-check"),
+            );
+        }
+        if result["resultId"] == "RESULT-LOCAL-TRACE"
+            && let Some(primary) = result.pointer("/oracleContributions/0").cloned()
+        {
+            let derived = [
+                ("from-parity", "RESULT-LOCAL-UNIT"),
+                ("from-permutation", "RESULT-LOCAL-METAMORPHIC"),
+                ("from-fault", "RESULT-LOCAL-FAULT"),
+            ]
+            .map(|(contribution_id, source)| {
+                json!({
+                    "contributionId": contribution_id,
+                    "oracleRef": primary["oracleRef"],
+                    "observationRef": primary["observationRef"],
+                    "relation": "derived",
+                    "derivedFrom": {"resultId": source, "contributionId": "primary"},
+                })
+            });
+            object_mut(result)?.insert("oracleContributions".to_owned(), json!(derived));
+        }
+    }
+    Ok(())
+}
+
+/// One entry per distinct reference of a role this portfolio produces.
+#[implements("FR-009-AC-9")]
+fn produced_artifacts(retained: RetainedArtifacts) -> Vec<Value> {
+    let mut artifacts: Vec<(Value, String)> = Vec::new();
+    for (reference, payload) in retained {
+        let produced = reference["value"]["kind"]
+            .as_str()
+            .is_some_and(|role| PRODUCED_ROLES.contains(&role));
+        if produced && !artifacts.iter().any(|(known, _)| *known == reference) {
+            artifacts.push((reference, payload));
+        }
+    }
+    artifacts
+        .into_iter()
+        .map(|(reference, payload)| json!({"reference": reference, "payload": payload}))
+        .collect()
 }
 
 fn validate_portfolio_inputs(
@@ -194,6 +390,36 @@ fn build_properties(
                 "requiredDisposition": ["accept", "revise", "reject"],
             }),
         ),
+        common(
+            "LOCAL-CATALOG-FAULT",
+            "property:injected-adapter-fault-detection",
+            vec![artifact_ref(
+                "binding",
+                "binding:catalog-adapter",
+                source_revision,
+            )],
+            json!({
+                "kind": "fault",
+                "faultModelRef": artifact_ref("fault-model", "fault-model:omit-adapted-technique", source_revision),
+                "mitigationOracleRef": artifact_ref("oracle", PARITY_ORACLE, source_revision),
+                "requestedInjectionSite": FAULT_SITE,
+            }),
+        ),
+        common(
+            "LOCAL-CHECK-TRACE",
+            "property:portfolio-check-trace",
+            vec![artifact_ref(
+                "binding",
+                "binding:catalog-adapter",
+                source_revision,
+            )],
+            json!({
+                "kind": "trace",
+                "traceRef": artifact_ref("trace", "trace:local-catalog-portfolio", source_revision),
+                "clockProfile": CLOCK_PROFILE,
+                "completion": TRACE_COMPLETION,
+            }),
+        ),
     ];
     for (property, (_, technique, _)) in properties.iter_mut().zip(SELECTIONS) {
         object_mut(property)?.insert(
@@ -214,7 +440,10 @@ fn build_portfolio_plan(
     produced_at: &str,
     properties: &[Value],
     catalog: &Value,
-) -> Result<Value, VerificationError> {
+    fault_model: &str,
+    target_present: bool,
+    trace: Option<&str>,
+) -> Result<(Value, Vec<ValidatedSharedReference>, RetainedArtifacts), VerificationError> {
     let policy = json!({
         "contractVersion": contract_version(), "kind": "SelectionPolicy", "policyId": "POLICY-LOCAL-CATALOG-PORTFOLIO", "version": "1",
         "validUntil": "2026-10-07T00:00:00Z", "sourceRef": artifact_ref("source", "policy:local-catalog-portfolio", source_revision),
@@ -223,6 +452,8 @@ fn build_portfolio_plan(
             {"ruleId": "fixed-parity", "priority": "required", "explanation": "Compare every field with the pinned existing behavior."},
             {"ruleId": "permutation-invariance", "priority": "recommended", "explanation": "Compare related executions under input-order changes."},
             {"ruleId": "human-boundary-review", "priority": "required", "explanation": MANUAL_PROCEDURE},
+            {"ruleId": "injected-fault-detection", "priority": "required", "explanation": "Require the parity check to detect one injected adapter fault."},
+            {"ruleId": "check-trace", "priority": "recommended", "explanation": "Retain the ordered checks this run executed."},
         ],
     });
     let capabilities = vec![
@@ -234,37 +465,59 @@ fn build_portfolio_plan(
             false,
         ),
         capability("CAP-HUMAN-REVIEW", "inspection", "manual", true),
+        capability("CAP-LOCAL-FAULT", "fault-injection", "fault", false),
+        capability("CAP-LOCAL-TRACE", "runtime-monitoring", "trace", false),
     ];
-    let selections = SELECTIONS.into_iter().map(|(property, technique, priority)| json!({
+    let available = FAULT_PREREQUISITES
+        .iter()
+        .filter(|(kind, _)| target_present || *kind != "injection-binding")
+        .map(|(kind, id)| json!({"kind": kind, "id": id}))
+        .collect::<Vec<_>>();
+    let selections = SELECTIONS.into_iter().filter(|(id, _, _)| properties.iter().any(|property| property["propertyId"] == *id)).map(|(property, technique, priority)| json!({
         "propertyId": property, "techniqueId": technique, "applicability": "applicable", "priority": priority,
         "reasons": [{"rule": "project-authored", "value": property}],
     })).collect::<Vec<_>>();
     let request = json!({
         "planId": PLAN_ID, "asOf": produced_at, "policy": policy, "properties": properties,
-        "capabilities": capabilities, "selections": selections, "availablePrerequisites": [],
+        "capabilities": capabilities, "selections": selections, "availablePrerequisites": available,
         "budget": {"wallClockSeconds": 10, "parallelism": 1},
     });
-    let references = validate_portfolio_planning_references(&request, catalog)?;
-    build_verification_plan(&request, &references)
+    let (references, retained) =
+        validate_portfolio_planning_references(&request, catalog, fault_model, trace)?;
+    let plan = build_verification_plan(&request, &references)?;
+    Ok((plan, references, retained))
 }
 
 fn validate_portfolio_planning_references(
     request: &Value,
     catalog: &Value,
-) -> Result<Vec<ValidatedSharedReference>, VerificationError> {
-    let mut envelopes = Vec::new();
+    fault_model: &str,
+    trace: Option<&str>,
+) -> Result<(Vec<ValidatedSharedReference>, RetainedArtifacts), VerificationError> {
+    let mut retained = RetainedArtifacts::new();
     for property in arrays_field(request, "properties", "portfolio request")? {
         let input = field(property, "input", "portfolio property")?;
+        let mut retain = |name: &str, payload: String| {
+            field(input, name, "portfolio property input")
+                .map(|envelope| retained.push((envelope.clone(), payload)))
+        };
         match string_field(input, "kind", "portfolio property input")? {
-            "state" => envelopes.push((
-                field(input, "snapshotRef", "portfolio property input")?,
-                encode_local_artifact(catalog)?,
-            )),
+            "state" => retain("snapshotRef", encode_local_artifact(catalog)?)?,
             "relational" => {}
-            "manual" => envelopes.push((
-                field(input, "reviewProcedureRef", "portfolio property input")?,
-                MANUAL_PROCEDURE.as_bytes().to_vec(),
-            )),
+            "manual" => retain("reviewProcedureRef", MANUAL_PROCEDURE.to_owned())?,
+            "fault" => {
+                retain("faultModelRef", fault_model.to_owned())?;
+                retain("mitigationOracleRef", ORACLE_SOURCE.to_owned())?;
+            }
+            "trace" => {
+                let recorded = trace.ok_or_else(|| {
+                    VerificationError::new(
+                        VerificationErrorCode::InvalidInput,
+                        "a trace property is planned only over a recorded trace",
+                    )
+                })?;
+                retain("traceRef", recorded.to_owned())?;
+            }
             _ => {
                 return Err(VerificationError::new(
                     VerificationErrorCode::InvalidInput,
@@ -273,21 +526,21 @@ fn validate_portfolio_planning_references(
             }
         }
     }
-    validate_portfolio_artifact_envelopes(&envelopes)
+    Ok((validate_portfolio_artifact_envelopes(&retained)?, retained))
 }
 
 fn validate_portfolio_result_references(
     results: &[Value],
-) -> Result<Vec<ValidatedSharedReference>, VerificationError> {
-    let mut envelopes = Vec::new();
+) -> Result<(Vec<ValidatedSharedReference>, RetainedArtifacts), VerificationError> {
+    let mut retained = RetainedArtifacts::new();
     for result in results {
         for contribution in arrays_field(result, "oracleContributions", "portfolio result")? {
-            envelopes.push((
-                field(contribution, "oracleRef", "oracle contribution")?,
-                include_bytes!("bounded_portfolio.rs").to_vec(),
+            retained.push((
+                field(contribution, "oracleRef", "oracle contribution")?.clone(),
+                ORACLE_SOURCE.to_owned(),
             ));
-            envelopes.push((
-                field(contribution, "observationRef", "oracle contribution")?,
+            retained.push((
+                field(contribution, "observationRef", "oracle contribution")?.clone(),
                 encode_local_artifact(&json!({
                     "execution": result["execution"], "logical": result["logical"],
                     "adequacy": result["adequacy"]
@@ -295,17 +548,17 @@ fn validate_portfolio_result_references(
             ));
         }
     }
-    validate_portfolio_artifact_envelopes(&envelopes)
+    Ok((validate_portfolio_artifact_envelopes(&retained)?, retained))
 }
 
-fn encode_local_artifact(value: &Value) -> Result<Vec<u8>, VerificationError> {
-    serde_json::to_vec(value).map_err(|error| {
+fn encode_local_artifact(value: &Value) -> Result<String, VerificationError> {
+    serde_json::to_string(value).map_err(|error| {
         VerificationError::new(VerificationErrorCode::InvalidJson, error.to_string())
     })
 }
 
 fn validate_portfolio_artifact_envelopes(
-    envelopes: &[(&Value, Vec<u8>)],
+    retained: &RetainedArtifacts,
 ) -> Result<Vec<ValidatedSharedReference>, VerificationError> {
     let mut support = ReferenceSupport::default();
     support
@@ -315,17 +568,20 @@ fn validate_portfolio_artifact_envelopes(
         .insert("1".to_owned());
     let mut reader = SharedReferenceReader::new(support);
     let mut validated = Vec::new();
-    for (envelope, retained) in envelopes {
+    for (envelope, payload) in retained {
         let value = field(envelope, "value", "portfolio artifact envelope")?;
         let reference: ArtifactRef = serde_json::from_value(value.clone()).map_err(|error| {
             VerificationError::new(VerificationErrorCode::InvalidWire, error.to_string())
         })?;
         let expectation = ArtifactExpectation {
-            bytes: Some(retained.clone()),
+            bytes: Some(payload.as_bytes().to_vec()),
             reference,
         };
         let bytes = encode_local_artifact(envelope)?;
-        validated.push(reader.read(&bytes, &ReferenceExpectation::Artifact(expectation))?);
+        validated.push(reader.read(
+            bytes.as_bytes(),
+            &ReferenceExpectation::Artifact(expectation),
+        )?);
     }
     Ok(validated)
 }
@@ -335,13 +591,15 @@ fn build_results(
     produced_at: &str,
     source_revision: &str,
     run_ref: &Value,
-    parity: &Observation,
-    permutation: &Observation,
+    observations: [&Observation; 4],
 ) -> Result<Vec<Value>, VerificationError> {
+    let [parity, permutation, fault, trace] = observations;
     let mut property = properties.iter();
     let parity_property = next_property(&mut property)?;
     let permutation_property = next_property(&mut property)?;
     let manual_property = next_property(&mut property)?;
+    let fault_property = next_property(&mut property)?;
+    let trace_property = next_property(&mut property)?;
     Ok(vec![
         observed_result(
             parity_property,
@@ -362,6 +620,24 @@ fn build_results(
             permutation,
         )?,
         manual_result(manual_property, produced_at, source_revision, run_ref)?,
+        observed_result(
+            fault_property,
+            "fault-injection",
+            "RESULT-LOCAL-FAULT",
+            produced_at,
+            source_revision,
+            run_ref,
+            fault,
+        )?,
+        observed_result(
+            trace_property,
+            "runtime-monitoring",
+            "RESULT-LOCAL-TRACE",
+            produced_at,
+            source_revision,
+            run_ref,
+            trace,
+        )?,
     ])
 }
 
@@ -500,6 +776,104 @@ where
     ))
 }
 
+/// The method the injected fault removes: the first identifier in sort order, so
+/// that the fault does not depend on catalog order.
+fn fault_target(catalog: &Value) -> Result<Option<String>, VerificationError> {
+    let methods = arrays_field(
+        field(catalog, "catalog", "catalog snapshot")?,
+        "methods",
+        "catalog",
+    )?;
+    Ok(methods
+        .iter()
+        .filter_map(|method| method.get("id").and_then(Value::as_str))
+        .min()
+        .map(str::to_owned))
+}
+
+fn fault_model_payload(target: Option<&str>) -> Result<String, VerificationError> {
+    encode_local_artifact(&json!({
+        "fault": "omit-adapted-technique", "techniqueId": target,
+        "injectionSite": FAULT_SITE,
+        "expectedEffect": "catalog parity reports the technique missing",
+    }))
+}
+
+fn fault_not_injected() -> VerificationError {
+    VerificationError::new(
+        VerificationErrorCode::InvalidInput,
+        "fault target is absent from adapter output",
+    )
+}
+
+#[implements("FR-009-AC-7")]
+fn check_fault_detection<F>(
+    catalog: &Value,
+    adapter: &F,
+    target: &str,
+) -> Result<(bool, String), VerificationError>
+where
+    F: Fn(&Value) -> Result<Value, VerificationError>,
+{
+    let faulted = |value: &Value| {
+        let mut output = adapter(value)?;
+        let techniques = output
+            .get_mut("techniques")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(fault_not_injected)?;
+        let before = techniques.len();
+        techniques.retain(|technique| technique["techniqueId"] != target);
+        if techniques.len() == before {
+            return Err(fault_not_injected());
+        }
+        Ok(output)
+    };
+    let (_, findings) = check_catalog_parity(catalog, &faulted)?;
+    let missing = format!("missing adapted technique {target}");
+    let detected = findings.split("; ").any(|finding| finding == missing);
+    Ok((
+        detected,
+        if detected {
+            format!("parity check detected the removal of {target}")
+        } else {
+            format!("parity check did not detect the removal of {target}")
+        },
+    ))
+}
+
+#[implements("FR-009-AC-8")]
+fn trace_payload(log: &CheckLog) -> Result<String, VerificationError> {
+    let events = log
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(index, (check, execution, passed))| {
+            json!({"index": index, "check": check, "execution": execution, "passed": passed})
+        })
+        .collect::<Vec<_>>();
+    encode_local_artifact(&json!({
+        "clockProfile": CLOCK_PROFILE, "completion": TRACE_COMPLETION, "events": events,
+    }))
+}
+
+#[implements("FR-009-AC-8")]
+fn check_trace_complete(log: &CheckLog) -> Result<(bool, String), VerificationError> {
+    if let Some((check, _, _)) = log
+        .entries
+        .iter()
+        .find(|(_, execution, _)| *execution != "completed")
+    {
+        return Err(VerificationError::new(
+            VerificationErrorCode::InvalidInput,
+            format!("recorded check {check} did not execute"),
+        ));
+    }
+    Ok((
+        true,
+        format!("recorded {} executed checks", log.entries.len()),
+    ))
+}
+
 fn capability(capability_id: &str, technique_id: &str, input_kind: &str, manual: bool) -> Value {
     let mut capability = json!({
         "contractVersion": contract_version(), "kind": "ToolCapability", "capabilityId": capability_id, "techniqueId": technique_id,
@@ -538,7 +912,8 @@ fn observed_result(
         json!({
             "execution": {"status": observation.execution_status, "detail": observation.detail, "elapsedMilliseconds": observation.elapsed_milliseconds},
             "logical": {"outcome": if completed { if observation.passed { "satisfied" } else { "violated" } } else { "not-evaluated" }},
-            "activation": {"status": "not-required"}, "participation": {"status": "complete", "participants": ["catalog-adapter"]},
+            "activation": {"status": "not-required"},
+            "participation": if observation.execution_status == "not-run" { json!({"status": "not-started", "participants": []}) } else { json!({"status": "complete", "participants": ["catalog-adapter"]}) },
             "assumptions": [{"assumptionId": "pinned-source-fixture", "status": "met"}],
             "adequacy": if completed { json!({"status": "adequate", "observations": [observation.detail]}) } else { json!({"status": "not-assessed", "observations": []}) },
         }),
@@ -635,4 +1010,43 @@ fn methods_mut(value: &mut Value) -> Result<&mut Vec<Value>, VerificationError> 
                 "catalog methods must be an array",
             )
         })
+}
+
+#[cfg(test)]
+#[path = "../tests/support/current_reference.rs"]
+mod current_reference;
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::current_reference::current_specimen;
+    use super::*;
+    use crate::shared_reference::validate_proof_consistency;
+
+    #[trace("TC-053", "FR-016-AC-8")]
+    #[test]
+    fn published_plan_proofs_agree_with_emitted_bytes() {
+        let catalog = current_specimen(
+            serde_json::from_str(include_str!("../fixtures/quoin-catalog-export.json"))
+                .expect("catalog fixture"),
+        );
+        let (report, mut proofs) = run_portfolio(
+            "it-003",
+            "2026-09-07T12:00:00Z",
+            &catalog,
+            adapt_quoin_catalog,
+        )
+        .expect("portfolio");
+        let emitted = arrays_field(&report, "artifacts", "report")
+            .expect("artifacts")
+            .iter()
+            .map(|artifact| {
+                let payload = string_field(artifact, "payload", "artifact").expect("payload");
+                (artifact["reference"].clone(), payload.to_owned())
+            })
+            .collect();
+        proofs.extend(validate_portfolio_artifact_envelopes(&emitted).expect("emitted artifacts"));
+        validate_proof_consistency(&proofs).expect("one content per reference");
+    }
 }

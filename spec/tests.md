@@ -67,17 +67,17 @@ public provider, fresh producer output and exact proof binding.
 | FR-006 | FR-006-AC-1..6 | TC-012, TC-013, TC-014, TC-031 | 🚧 Current proof qualification pending |
 | FR-007 | FR-007-AC-1..5 | TC-014, TC-015 | ✅ Complete |
 | FR-008 | FR-008-AC-1..4 | TC-016, TC-017 | ✅ Complete |
-| FR-009 | FR-009-AC-1..6 | TC-018, TC-019, TC-020 | ✅ Complete |
+| FR-009 | FR-009-AC-1..10 | TC-018, TC-019, TC-020, TC-053 | ✅ Complete |
 | FR-010 | FR-010-AC-1..2 | TC-010, TC-024 | ✅ Complete |
 | FR-011 | FR-011-AC-1..2 | TC-024 | ✅ Complete |
 | FR-012 | FR-012-AC-1..2 | TC-025 | ✅ Complete |
 | FR-013 | FR-013-AC-1..5 | TC-026, TC-030 | ✅ Complete |
 | FR-014 | FR-014-AC-1..4 | TC-027, TC-030 | ✅ Complete |
 | FR-015 | FR-015-AC-1..5 | TC-028, TC-030 | 🚧 Current role-specific proof qualification pending |
-| FR-016 | FR-016-AC-1..8 | TC-029, TC-031 | 🚧 Current reader qualification pending |
+| FR-016 | FR-016-AC-1..8 | TC-029, TC-031, TC-053 | 🚧 Current reader qualification pending |
 | FR-017 | FR-017-AC-1..7 | TC-033 | 🚧 Current oracle proof qualification pending |
 | FR-018 | FR-018-AC-1..5 | TC-032 | ✅ Complete |
-| FR-019 | FR-019-AC-1..7 | TC-034, TC-035, TC-037 | 🚧 Current execution qualification pending |
+| FR-019 | FR-019-AC-1..8 | TC-034, TC-035, TC-037, TC-053 | 🚧 Current execution qualification pending |
 | FR-020 | FR-020-AC-1..10 | TC-036, TC-037 | 🚧 Current measurement binding qualification pending |
 | FR-021 | FR-021-AC-1..7 | TC-037 | 🚧 Current report binding qualification pending |
 | FR-022 | FR-022-AC-1..5 | TC-039, IT-004 | 🚧 Planned |
@@ -179,6 +179,7 @@ public provider, fresh producer output and exact proof binding.
 | TC-050 | Semantic evidence graph integrity | Property | P0 | FR-032-AC-1..FR-032-AC-3, FR-032-CON-1..FR-032-CON-2 | ✅ Passed |
 | TC-051 | Complete-V1 176-row qualification ledger | Property | P0 | FR-034-AC-1..FR-034-AC-3, FR-034-CON-1..FR-034-CON-3, NFR-009 | ✅ Passed |
 | TC-052 | Immutable counterexample lineage and replay | Property | P0 | FR-033-AC-1..FR-033-AC-3 | ✅ Passed |
+| TC-053 | Portfolio producer artifacts read by the strict consumer | Integration | P0 | FR-009-AC-7..FR-009-AC-10, FR-016-AC-2, FR-016-AC-4, FR-016-AC-5, FR-016-AC-8, FR-017-AC-1..FR-017-AC-2, FR-019-AC-8 | ✅ Passed |
 
 ## Option Permutation Matrix
 
