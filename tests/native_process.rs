@@ -335,8 +335,8 @@ fn tc_038_returns_distinct_status_signal_encoding_and_protocol_failures() {
             .execute(&request)
             .expect("declared status returns complete output");
         assert_eq!(output.exit_code, expected);
-        assert!(output.stdout.is_empty());
-        assert!(output.stderr.is_empty());
+        assert_eq!(output.stdout, b"");
+        assert_eq!(output.stderr, b"");
     }
 
     let marker = candidate.root.path().join("invalid-status-marker");
