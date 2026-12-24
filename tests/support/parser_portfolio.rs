@@ -170,6 +170,7 @@ pub fn request(
             roundtrip_context: roundtrip,
             adverse_context: adverse,
             manual_context: manual,
+            observe_run: false,
         },
         references,
     )

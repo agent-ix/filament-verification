@@ -30,6 +30,8 @@ const MANUAL_PROCEDURE: &str =
 const FAULT_SITE: &str = "catalog adapter output";
 const CLOCK_PROFILE: &str = "event-indexed";
 const TRACE_COMPLETION: &str = "every executed portfolio check is recorded in order";
+/// The oracle that decides parity and that the fault property binds.
+const PARITY_ORACLE: &str = "oracle:catalog-parity-check";
 const FAULT_PREREQUISITES: [(&str, &str); 3] = [
     ("environment-authorization", "non-production-fault-scope"),
     ("injection-binding", "confirmed-injection-site"),
@@ -86,35 +88,47 @@ where
     F: Fn(&Value) -> Result<Value, VerificationError>,
 {
     let source_digest = validate_portfolio_inputs(source_revision, produced_at, catalog)?;
-    let parity = observe(|| check_catalog_parity(catalog, &adapter));
-    let permutation = observe(|| check_permutation_invariance(catalog, &adapter));
     let target = fault_target(catalog)?;
-    let fault = observe(|| check_fault_detection(catalog, &adapter, target.as_deref()));
-    let checks = [
-        ("catalog-parity", &parity),
-        ("catalog-permutation", &permutation),
-        ("injected-fault-detection", &fault),
-    ];
-    let payloads = InputPayloads {
-        fault_model: fault_model_payload(target.as_deref())?,
-        trace: trace_payload(&checks)?,
-    };
-    let trace = observe(|| check_trace_complete(&checks));
+    let target_present = target
+        .as_deref()
+        .is_some_and(|target| adapter_output_holds(catalog, &adapter, target));
+    let fault_model = fault_model_payload(target.as_deref())?;
     let (properties, run_ref) = build_properties(source_revision, &source_digest)?;
     let (plan, mut retained) = build_portfolio_plan(
         source_revision,
         produced_at,
         &properties,
         catalog,
-        &payloads,
+        &fault_model,
+        target_present,
     )?;
-    let results = build_results(
+    let fault_permitted = fault_task_permitted(&plan)?;
+
+    let mut log = CheckLog::default();
+    let parity = log.run("catalog-parity", || check_catalog_parity(catalog, &adapter));
+    let permutation = log.run("catalog-permutation", || {
+        check_permutation_invariance(catalog, &adapter)
+    });
+    let fault = match target.as_deref().filter(|_| target_present) {
+        Some(_) if !fault_permitted => log.skip(
+            "injected-fault-detection",
+            "the plan does not permit the fault task",
+        ),
+        Some(target) => log.run("injected-fault-detection", || {
+            check_fault_detection(catalog, &adapter, target)
+        }),
+        None => log.run("injected-fault-detection", || Err(fault_not_injected())),
+    };
+    let trace = observe(|| check_trace_complete(&log));
+    retained.push(retain_trace(&properties, trace_payload(&log)?)?);
+    let mut results = build_results(
         &properties,
         produced_at,
         source_revision,
         &run_ref,
         [&parity, &permutation, &fault, &trace],
     )?;
+    declare_dependence(&mut results, source_revision)?;
     for result in &results {
         validate_schema_definition("TechniqueResult", result)?;
     }
@@ -135,9 +149,121 @@ where
     }))
 }
 
-struct InputPayloads {
-    fault_model: String,
-    trace: String,
+/// Checks in the order they finished.
+#[derive(Default)]
+struct CheckLog {
+    entries: Vec<(&'static str, &'static str, bool)>,
+}
+
+impl CheckLog {
+    fn run<F>(&mut self, check: &'static str, run: F) -> Observation
+    where
+        F: FnOnce() -> Result<(bool, String), VerificationError>,
+    {
+        self.record(check, observe(run))
+    }
+
+    fn skip(&mut self, check: &'static str, reason: &str) -> Observation {
+        self.record(
+            check,
+            Observation {
+                execution_status: "not-run",
+                passed: false,
+                detail: reason.to_owned(),
+                elapsed_milliseconds: 0.0,
+            },
+        )
+    }
+
+    fn record(&mut self, check: &'static str, observation: Observation) -> Observation {
+        self.entries
+            .push((check, observation.execution_status, observation.passed));
+        observation
+    }
+}
+
+fn adapter_output_holds<F>(catalog: &Value, adapter: &F, target: &str) -> bool
+where
+    F: Fn(&Value) -> Result<Value, VerificationError>,
+{
+    adapter(catalog).is_ok_and(|output| {
+        output["techniques"].as_array().is_some_and(|techniques| {
+            techniques
+                .iter()
+                .any(|technique| technique["techniqueId"] == target)
+        })
+    })
+}
+
+fn fault_task_permitted(plan: &Value) -> Result<bool, VerificationError> {
+    let task_id = verification_task_id("LOCAL-CATALOG-FAULT", "fault-injection");
+    Ok(arrays_field(plan, "tasks", "portfolio plan")?
+        .iter()
+        .any(|task| task["taskId"] == task_id.as_str() && task["invocationAllowed"] == true))
+}
+
+/// The trace envelope with the payload recorded by this run, read strictly.
+fn retain_trace(
+    properties: &[Value],
+    payload: String,
+) -> Result<(Value, String), VerificationError> {
+    let reference = properties
+        .iter()
+        .find_map(|property| property["input"].get("traceRef"))
+        .ok_or_else(|| {
+            VerificationError::new(
+                VerificationErrorCode::InvalidInput,
+                "local portfolio has no trace property",
+            )
+        })?;
+    let retained = (reference.clone(), payload);
+    validate_portfolio_artifact_envelopes(&vec![retained.clone()])?;
+    Ok(retained)
+}
+
+/// Replaces the per-result default where results share an oracle or derive from
+/// each other.
+#[implements("FR-009-AC-10")]
+fn declare_dependence(results: &mut [Value], revision: &str) -> Result<(), VerificationError> {
+    for result in results.iter_mut() {
+        let checks_parity =
+            result["resultId"] == "RESULT-LOCAL-UNIT" || result["resultId"] == "RESULT-LOCAL-FAULT";
+        if checks_parity
+            && let Some(primary) = result
+                .pointer_mut("/oracleContributions/0")
+                .and_then(Value::as_object_mut)
+        {
+            primary.insert(
+                "oracleRef".to_owned(),
+                artifact_ref("oracle", PARITY_ORACLE, revision),
+            );
+            primary.insert("relation".to_owned(), json!("shared"));
+            primary.insert(
+                "dependenceGroupId".to_owned(),
+                json!("catalog-parity-check"),
+            );
+        }
+        if result["resultId"] == "RESULT-LOCAL-TRACE"
+            && let Some(primary) = result.pointer("/oracleContributions/0").cloned()
+        {
+            let derived = [
+                ("from-parity", "RESULT-LOCAL-UNIT"),
+                ("from-permutation", "RESULT-LOCAL-METAMORPHIC"),
+                ("from-fault", "RESULT-LOCAL-FAULT"),
+            ]
+            .map(|(contribution_id, source)| {
+                json!({
+                    "contributionId": contribution_id,
+                    "oracleRef": primary["oracleRef"],
+                    "observationRef": primary["observationRef"],
+                    "relation": "derived",
+                    "derivedFrom": {"resultId": source, "contributionId": "primary"},
+                })
+            });
+            object_mut(result)?.insert("oracleContributions".to_owned(), json!(derived));
+        }
+    }
+    Ok(())
 }
 
 /// One entry per distinct reference of a role this portfolio produces.
@@ -269,7 +395,7 @@ fn build_properties(
             json!({
                 "kind": "fault",
                 "faultModelRef": artifact_ref("fault-model", "fault-model:omit-adapted-technique", source_revision),
-                "mitigationOracleRef": artifact_ref("oracle", "oracle:catalog-parity-check", source_revision),
+                "mitigationOracleRef": artifact_ref("oracle", PARITY_ORACLE, source_revision),
                 "requestedInjectionSite": FAULT_SITE,
             }),
         ),
@@ -308,7 +434,8 @@ fn build_portfolio_plan(
     produced_at: &str,
     properties: &[Value],
     catalog: &Value,
-    payloads: &InputPayloads,
+    fault_model: &str,
+    target_present: bool,
 ) -> Result<(Value, RetainedArtifacts), VerificationError> {
     let policy = json!({
         "contractVersion": contract_version(), "kind": "SelectionPolicy", "policyId": "POLICY-LOCAL-CATALOG-PORTFOLIO", "version": "1",
@@ -336,6 +463,7 @@ fn build_portfolio_plan(
     ];
     let available = FAULT_PREREQUISITES
         .iter()
+        .filter(|(kind, _)| target_present || *kind != "injection-binding")
         .map(|(kind, id)| json!({"kind": kind, "id": id}))
         .collect::<Vec<_>>();
     let selections = SELECTIONS.into_iter().map(|(property, technique, priority)| json!({
@@ -348,16 +476,19 @@ fn build_portfolio_plan(
         "budget": {"wallClockSeconds": 10, "parallelism": 1},
     });
     let (references, retained) =
-        validate_portfolio_planning_references(&request, catalog, payloads)?;
+        validate_portfolio_planning_references(&request, catalog, fault_model)?;
     Ok((build_verification_plan(&request, &references)?, retained))
 }
 
 fn validate_portfolio_planning_references(
     request: &Value,
     catalog: &Value,
-    payloads: &InputPayloads,
+    fault_model: &str,
 ) -> Result<(Vec<ValidatedSharedReference>, RetainedArtifacts), VerificationError> {
     let mut retained = RetainedArtifacts::new();
+    // The plan needs a proof for the trace before any check has run. It reads
+    // the declaration, which is not retained; `retain_trace` adds the record.
+    let mut declared = RetainedArtifacts::new();
     for property in arrays_field(request, "properties", "portfolio request")? {
         let input = field(property, "input", "portfolio property")?;
         let mut retain = |name: &str, payload: String| {
@@ -369,10 +500,15 @@ fn validate_portfolio_planning_references(
             "relational" => {}
             "manual" => retain("reviewProcedureRef", MANUAL_PROCEDURE.to_owned())?,
             "fault" => {
-                retain("faultModelRef", payloads.fault_model.clone())?;
+                retain("faultModelRef", fault_model.to_owned())?;
                 retain("mitigationOracleRef", ORACLE_SOURCE.to_owned())?;
             }
-            "trace" => retain("traceRef", payloads.trace.clone())?,
+            "trace" => declared.push((
+                field(input, "traceRef", "portfolio property input")?.clone(),
+                encode_local_artifact(&json!({
+                    "clockProfile": CLOCK_PROFILE, "completion": TRACE_COMPLETION,
+                }))?,
+            )),
             _ => {
                 return Err(VerificationError::new(
                     VerificationErrorCode::InvalidInput,
@@ -381,7 +517,8 @@ fn validate_portfolio_planning_references(
             }
         }
     }
-    Ok((validate_portfolio_artifact_envelopes(&retained)?, retained))
+    declared.extend(retained.iter().cloned());
+    Ok((validate_portfolio_artifact_envelopes(&declared)?, retained))
 }
 
 fn validate_portfolio_result_references(
@@ -654,32 +791,32 @@ fn fault_model_payload(target: Option<&str>) -> Result<String, VerificationError
     }))
 }
 
+fn fault_not_injected() -> VerificationError {
+    VerificationError::new(
+        VerificationErrorCode::InvalidInput,
+        "fault target is absent from adapter output",
+    )
+}
+
 #[implements("FR-009-AC-7")]
 fn check_fault_detection<F>(
     catalog: &Value,
     adapter: &F,
-    target: Option<&str>,
+    target: &str,
 ) -> Result<(bool, String), VerificationError>
 where
     F: Fn(&Value) -> Result<Value, VerificationError>,
 {
-    let not_injected = || {
-        VerificationError::new(
-            VerificationErrorCode::InvalidInput,
-            "fault target is absent from adapter output",
-        )
-    };
-    let target = target.ok_or_else(not_injected)?;
     let faulted = |value: &Value| {
         let mut output = adapter(value)?;
         let techniques = output
             .get_mut("techniques")
             .and_then(Value::as_array_mut)
-            .ok_or_else(not_injected)?;
+            .ok_or_else(fault_not_injected)?;
         let before = techniques.len();
         techniques.retain(|technique| technique["techniqueId"] != target);
         if techniques.len() == before {
-            return Err(not_injected());
+            return Err(fault_not_injected());
         }
         Ok(output)
     };
@@ -697,12 +834,13 @@ where
 }
 
 #[implements("FR-009-AC-8")]
-fn trace_payload(checks: &[(&str, &Observation)]) -> Result<String, VerificationError> {
-    let events = checks
+fn trace_payload(log: &CheckLog) -> Result<String, VerificationError> {
+    let events = log
+        .entries
         .iter()
         .enumerate()
-        .map(|(index, (check, observation))| {
-            json!({"index": index, "check": check, "execution": observation.execution_status, "passed": observation.passed})
+        .map(|(index, (check, execution, passed))| {
+            json!({"index": index, "check": check, "execution": execution, "passed": passed})
         })
         .collect::<Vec<_>>();
     encode_local_artifact(&json!({
@@ -711,19 +849,21 @@ fn trace_payload(checks: &[(&str, &Observation)]) -> Result<String, Verification
 }
 
 #[implements("FR-009-AC-8")]
-fn check_trace_complete(
-    checks: &[(&str, &Observation)],
-) -> Result<(bool, String), VerificationError> {
-    if let Some((check, _)) = checks
+fn check_trace_complete(log: &CheckLog) -> Result<(bool, String), VerificationError> {
+    if let Some((check, _, _)) = log
+        .entries
         .iter()
-        .find(|(_, observation)| observation.execution_status != "completed")
+        .find(|(_, execution, _)| *execution != "completed")
     {
         return Err(VerificationError::new(
             VerificationErrorCode::InvalidInput,
             format!("recorded check {check} did not execute"),
         ));
     }
-    Ok((true, format!("recorded {} executed checks", checks.len())))
+    Ok((
+        true,
+        format!("recorded {} executed checks", log.entries.len()),
+    ))
 }
 
 fn capability(capability_id: &str, technique_id: &str, input_kind: &str, manual: bool) -> Value {
@@ -764,7 +904,8 @@ fn observed_result(
         json!({
             "execution": {"status": observation.execution_status, "detail": observation.detail, "elapsedMilliseconds": observation.elapsed_milliseconds},
             "logical": {"outcome": if completed { if observation.passed { "satisfied" } else { "violated" } } else { "not-evaluated" }},
-            "activation": {"status": "not-required"}, "participation": {"status": "complete", "participants": ["catalog-adapter"]},
+            "activation": {"status": "not-required"},
+            "participation": if observation.execution_status == "not-run" { json!({"status": "not-started", "participants": []}) } else { json!({"status": "complete", "participants": ["catalog-adapter"]}) },
             "assumptions": [{"assumptionId": "pinned-source-fixture", "status": "met"}],
             "adequacy": if completed { json!({"status": "adequate", "observations": [observation.detail]}) } else { json!({"status": "not-assessed", "observations": []}) },
         }),

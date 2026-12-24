@@ -37,6 +37,8 @@ mod reference_proofs;
 use current_reference::current_specimen;
 
 const WIRE: &str = "filament-verification/local-catalog-portfolio-v1";
+#[cfg(target_os = "linux")]
+const RUN_WIRE: &str = "filament-verification/parser-portfolio-run-v1";
 const PRODUCED: [&str; 5] = [
     "review-procedure",
     "oracle",
@@ -80,7 +82,10 @@ fn artifact_of(report: &Value, role: &str) -> (Value, String) {
 
 fn reader() -> SharedReferenceReader {
     SharedReferenceReader::new(ReferenceSupport {
-        wire_versions: BTreeMap::from([(WIRE.to_owned(), BTreeSet::from(["1".to_owned()]))]),
+        wire_versions: BTreeMap::from([(
+            WIRE.to_owned(),
+            BTreeSet::from(["1".to_owned(), "2".to_owned()]),
+        )]),
         features: BTreeSet::from(["a".to_owned(), "b".to_owned()]),
         ..ReferenceSupport::default()
     })
@@ -181,7 +186,7 @@ fn it_003_every_named_producer_reference_has_one_readable_artifact() {
     }
 }
 
-#[trace("TC-053", "FR-017-AC-2", "IT-003")]
+#[trace("TC-053", "FR-016-AC-5", "IT-003")]
 #[test]
 fn it_003_sc_01_substitutions_of_each_produced_role_refuse() {
     let report = portfolio();
@@ -278,7 +283,7 @@ fn it_003_sc_01_substitutions_of_each_produced_role_refuse() {
     }
 }
 
-#[trace("TC-053", "FR-017-AC-2", "IT-003")]
+#[trace("TC-053", "FR-016-AC-4", "FR-016-AC-8", "IT-003")]
 #[test]
 fn it_003_sc_03_features_match_in_any_order_and_substituted_bytes_refuse() {
     let report = portfolio();
@@ -302,6 +307,102 @@ fn it_003_sc_03_features_match_in_any_order_and_substituted_bytes_refuse() {
                 .expect_err("substituted bytes")
                 .code(),
             VerificationErrorCode::IdentityContentConflict
+        );
+    }
+}
+
+#[trace("TC-053", "FR-016-AC-2", "FR-016-AC-4", "IT-003")]
+#[test]
+fn it_003_sc_03_semantic_projection_of_an_emitted_reference() {
+    let report = portfolio();
+    let (mut artifact, payload) = artifact_of(&report, "trace");
+    let semantic_of = |artifact: &Value| {
+        json!({
+            "wireVersion": artifact["wireVersion"],
+            "kind": "semantic",
+            "value": {
+                "artifact": artifact["value"],
+                "language": artifact["value"]["language"],
+                "semanticProfile": artifact["value"]["semanticProfile"],
+                "requiredFeatures": artifact["value"]["requiredFeatures"],
+            }
+        })
+    };
+    let read_semantic = |presented: &Value, selected: &Value| {
+        let reference: ArtifactRef =
+            serde_json::from_value(selected["value"].clone()).expect("selected reference");
+        reader().read(
+            &serde_json::to_vec(presented).expect("wire input"),
+            &ReferenceExpectation::Semantic(ArtifactExpectation {
+                reference,
+                bytes: Some(payload.as_bytes().to_vec()),
+            }),
+        )
+    };
+    let semantic_refusal = |presented: &Value, selected: &Value| {
+        read_semantic(presented, selected)
+            .expect_err("projection must refuse")
+            .code()
+    };
+
+    // A second wire version the reader supports is still another reference.
+    let mut other_wire = artifact.clone();
+    other_wire["value"]["wire"]["version"] = json!("2");
+    assert_eq!(
+        refusal(&other_wire, &artifact, &payload),
+        VerificationErrorCode::IdentityMismatch
+    );
+
+    artifact["value"]["requiredFeatures"] = json!(["a", "b"]);
+    let projection = semantic_of(&artifact);
+    read_semantic(&projection, &artifact).expect("projection of an emitted reference");
+    assert_eq!(
+        semantic_refusal(&artifact, &artifact),
+        VerificationErrorCode::IdentityMismatch
+    );
+    assert_eq!(
+        refusal(&projection, &artifact, &payload),
+        VerificationErrorCode::IdentityMismatch
+    );
+
+    let mut changed = artifact.clone();
+    changed["value"]["requiredFeatures"] = json!(["a"]);
+    assert_eq!(
+        refusal(&changed, &artifact, &payload),
+        VerificationErrorCode::IdentityMismatch
+    );
+    let mut duplicate = artifact.clone();
+    duplicate["value"]["requiredFeatures"] = json!(["a", "a"]);
+    assert_eq!(
+        refusal(&duplicate, &artifact, &payload),
+        VerificationErrorCode::InvalidWire
+    );
+    let mut unknown = artifact.clone();
+    unknown["value"]["requiredFeatures"] = json!(["unknown"]);
+    assert_eq!(
+        refusal(&unknown, &unknown, &payload),
+        VerificationErrorCode::UnknownRequiredFeature
+    );
+    assert_eq!(
+        semantic_refusal(&semantic_of(&unknown), &unknown),
+        VerificationErrorCode::UnknownRequiredFeature
+    );
+
+    for (member, replacement) in [
+        ("requiredFeatures", json!(["a"])),
+        ("requiredFeatures", json!(["a", "a"])),
+        ("language", json!({"identity": "language", "edition": "1"})),
+        (
+            "semanticProfile",
+            json!({"identity": "profile", "version": "1"}),
+        ),
+    ] {
+        let mut mismatched = projection.clone();
+        mismatched["value"][member] = replacement;
+        assert_eq!(
+            semantic_refusal(&mismatched, &artifact),
+            VerificationErrorCode::InvalidWire,
+            "{member}"
         );
     }
 }
@@ -333,6 +434,36 @@ fn it_003_assessment_accepts_producer_contributions_only_with_their_proofs() {
     let assessed = assess_evidence(&packet, &proofs(&report)).expect("assessment");
     assert_eq!(assessed, report["assessment"]);
     assess_evidence(&packet, &[]).expect_err("contributions without proofs");
+}
+
+#[trace("TC-053", "FR-009-AC-10")]
+#[test]
+fn it_003_shared_and_derived_portfolio_results_are_correlated() {
+    let report = portfolio();
+    let fault_oracle = &report["results"][3]["oracleContributions"][0]["oracleRef"];
+    let bound = report["plan"]["tasks"]
+        .as_array()
+        .expect("tasks")
+        .iter()
+        .find_map(|task| task["input"].get("mitigationOracleRef"))
+        .expect("bound mitigation oracle");
+    assert_eq!(fault_oracle, bound);
+    let findings = report["assessment"]["oracleDependenceFindings"]
+        .as_array()
+        .expect("findings");
+    assert!(
+        findings.iter().any(|finding| {
+            let members = finding["members"].as_array().expect("members");
+            [
+                "RESULT-LOCAL-UNIT",
+                "RESULT-LOCAL-FAULT",
+                "RESULT-LOCAL-TRACE",
+            ]
+            .iter()
+            .all(|result| members.iter().any(|member| member["resultId"] == *result))
+        }),
+        "{findings:?}"
+    );
 }
 
 #[trace("TC-053", "FR-009-AC-7", "FR-009-AC-8")]
@@ -378,6 +509,17 @@ fn it_003_fault_and_trace_results_follow_the_executed_checks() {
     assert_eq!(lost["results"][3]["execution"]["status"], "failed");
     assert_eq!(lost["results"][3]["logical"]["outcome"], "not-evaluated");
     assert_eq!(lost["results"][4]["logical"]["outcome"], "not-evaluated");
+    assert!(!fault_task_allowed(&lost));
+    assert!(fault_task_allowed(&report));
+
+    // The selection policy has expired, so the plan blocks the fault task.
+    let stale = run_bounded_portfolio("it-003", "2026-10-08T00:00:00Z", &catalog())
+        .expect("stale policy portfolio");
+    assert!(!fault_task_allowed(&stale));
+    assert_eq!(stale["results"][3]["execution"]["status"], "not-run");
+    assert_eq!(stale["results"][3]["logical"]["outcome"], "not-evaluated");
+    assert_eq!(stale["results"][4]["logical"]["outcome"], "not-evaluated");
+    assert_eq!(events(&stale)[2]["execution"], "not-run");
 
     let failed = run_bounded_portfolio_with_adapter("it-003", PRODUCED_AT, &catalog(), |_| {
         Err(VerificationError::new(
@@ -388,6 +530,16 @@ fn it_003_fault_and_trace_results_follow_the_executed_checks() {
     .expect("failed portfolio");
     assert_eq!(failed["results"][4]["logical"]["outcome"], "not-evaluated");
     assert!(events(&failed).iter().all(|event| event["passed"] == false));
+}
+
+fn fault_task_allowed(report: &Value) -> bool {
+    report["plan"]["tasks"]
+        .as_array()
+        .expect("tasks")
+        .iter()
+        .find(|task| task["kind"] == "verification" && task["input"]["kind"] == "fault")
+        .expect("fault task")["invocationAllowed"]
+        == true
 }
 
 fn round_trip<T: DeserializeOwned + Serialize>(value: &Value) {
@@ -488,10 +640,10 @@ fn replace_review_procedure(value: &mut Value, procedure: &Value) {
     }
 }
 
-/// The real report assembler over a native parser run that names the emitted
-/// review procedure, oracles and observations.
+/// The real report assembler over a native parser run. The report names the
+/// portfolio's review procedure and the oracles and observations of that run.
 #[cfg(target_os = "linux")]
-#[trace("TC-053", "FR-017-AC-1", "FR-017-AC-2", "IT-003")]
+#[trace("TC-053", "FR-019-AC-8", "FR-017-AC-1", "FR-017-AC-2", "IT-003")]
 #[test]
 fn it_003_sc_03_report_binds_producer_references_and_the_external_disposition() {
     use filament_verification::report::{DispositionInput, assemble_portfolio_report};
@@ -507,22 +659,54 @@ fn it_003_sc_03_report_binds_producer_references_and_the_external_disposition() 
     let candidate = Candidate::new();
     let (mut request, _) = request(&candidate, "fixture:formatted");
     replace_review_procedure(&mut request.plan, &procedure);
-    for (context, result) in [
-        (&mut request.direct_context, 0),
-        (&mut request.roundtrip_context, 1),
-        (&mut request.adverse_context, 0),
-    ] {
-        context["oracleContributions"] = report["results"][result]["oracleContributions"].clone();
-    }
+    request.observe_run = true;
     let measured = collect(&candidate.executor(), &request, &references);
     let core = measured_report_core(&measured);
     let mut named = Vec::new();
     produced_references(&core, &mut named);
+    let observed = measured.run_artifacts();
+    let mut run_reader = SharedReferenceReader::new(ReferenceSupport {
+        wire_versions: BTreeMap::from([(RUN_WIRE.to_owned(), BTreeSet::from(["1".to_owned()]))]),
+        ..ReferenceSupport::default()
+    });
+    for artifact in observed {
+        let reference = &artifact["reference"];
+        let payload = artifact["payload"].as_str().expect("payload");
+        run_reader
+            .read(
+                &serde_json::to_vec(reference).expect("wire input"),
+                &expectation(reference, payload),
+            )
+            .expect("run reference and payload");
+    }
+    let results = core["results"].as_array().expect("results");
+    for (result, outcome) in results.iter().zip(["satisfied", "satisfied", "violated"]) {
+        assert_eq!(result["logical"]["outcome"], outcome);
+        let observation = &result["oracleContributions"][0]["observationRef"];
+        let artifact = observed
+            .iter()
+            .find(|artifact| artifact["reference"] == *observation)
+            .expect("observation produced by this run");
+        let payload: Value = serde_json::from_str(artifact["payload"].as_str().expect("payload"))
+            .expect("observation payload");
+        for member in [
+            "resultId",
+            "execution",
+            "logical",
+            "participation",
+            "nativeArtifacts",
+        ] {
+            assert_eq!(payload[member], result[member], "{member}");
+        }
+    }
     let emitted = artifacts(&report);
     assert_ne!(named.len(), 0);
     for reference in &named {
         assert!(
-            emitted.iter().any(|(candidate, _)| candidate == reference),
+            emitted.iter().any(|(candidate, _)| candidate == reference)
+                || observed
+                    .iter()
+                    .any(|artifact| artifact["reference"] == *reference),
             "report names a reference no producer emitted: {reference}"
         );
     }
