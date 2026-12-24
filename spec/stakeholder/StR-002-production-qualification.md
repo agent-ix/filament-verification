@@ -60,7 +60,8 @@ uses only exact reviewed revisions and does not modify those producers.
 ## Stakeholder Constraints (Contextual)
 
 First-party qualified and hot-path code remains Rust, Rust acceptance evidence uses
-bare compiler-checked `ix-trace-rs` markers, GitHub workflows remain manual-dispatch
+bare compiler-checked `ix-trace-rs` markers, GitHub workflows other than the
+contributor agreement check (`cla.yml`) remain manual-dispatch
 only, and local qualification uses bounded concurrency on the shared workstation.
 
 ## Dependencies

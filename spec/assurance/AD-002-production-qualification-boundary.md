@@ -63,7 +63,9 @@ candidate, dependency, corpus, oracle, and result artifacts.
 6. All new first-party executable paths are Rust and all acceptance bindings use
    bare compiler-checked `ix-trace-rs` markers.
 7. Local execution uses at most two Cargo jobs and serializes high-load phases.
-   GitHub workflows stay `workflow_dispatch` only.
+   GitHub workflows stay `workflow_dispatch` only. The one exception is the shared
+   contributor agreement check, `.github/workflows/cla.yml`, which is event-driven
+   because it must answer pull requests and comments and runs no build or test.
 8. Qualification ends with a human disposition over a sealed, reproducible core;
    Quoin retains evidence and sufficiency ownership.
 

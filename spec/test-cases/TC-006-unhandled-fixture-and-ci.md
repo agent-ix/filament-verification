@@ -24,4 +24,5 @@ fixture-validation step before the remaining Rust test suite.
 ## Expected Results
 
 Validation fails and names the temporary fixture; CI orders fixture validation
-before the test suite. The dynamic error-path procedure is not yet automated.
+before the test suite. Every workflow is manual-dispatch with no automatic trigger,
+except `cla.yml` (AD-002). The dynamic error-path procedure is not yet automated.
