@@ -2676,7 +2676,7 @@ fn tc_020_retains_pending_human_work_and_claim_limits() {
         report["claimLimit"]
             .as_str()
             .expect("claim limit")
-            .contains("no external method, parser, fault, or human review")
+            .contains("no external method, parser, external fault tool, or human review")
     );
     assert_eq!(report["assessment"]["sufficiencyDecision"], "not-made");
 }
