@@ -56,6 +56,12 @@ disposition task over the same admitted subject and execution scope.
   independently of the result or report.
 - The execution evidence SHALL retain that selection for report binding.
   Native byte admission uses the existing executor observation.
+- When the caller selects run observations, the executor SHALL give each decided
+  automated result one contribution whose oracle and observation it produced in
+  that execution. The observation payload holds that result's identity,
+  execution, logical outcome, participation and native artifacts. The relation
+  is `shared`, because the three checks use one candidate and one classifier
+  source. An undecided result carries no contribution.
 
 - For the direct technique, the executor SHALL classify a zero-exit parse of the
   valid source as completed and satisfied only when stdout is one exact JSON
@@ -105,6 +111,7 @@ disposition task over the same admitted subject and execution scope.
 | FR-019-AC-5 | Reused or unknown oracle and observation relationships remain explicit correlation findings; technique count does not imply independence or an aggregate score. | Test (TC-035) |
 | FR-019-AC-6 | The manual task remains separate from both native techniques, carries its exact review procedure and allowed dispositions, and cannot be passed to the native runner. | Test (TC-035) |
 | FR-019-AC-7 | Selected executable proof, admitted executable and descriptor agree for a completed run. A missing or detached proof or substituted executable refuses admission as `identity_mismatch`. Retained execution evidence distinguishes producer version from source revision. | Test |
+| FR-019-AC-8 | With run observations selected, each decided result names an oracle and observation produced by the same execution, the observation payload equals that result's dimensions, and the strict reader accepts both. | Test (TC-053) |
 
 ## Dependencies
 

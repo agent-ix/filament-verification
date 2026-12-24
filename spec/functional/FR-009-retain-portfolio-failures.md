@@ -35,10 +35,17 @@ When the bounded local portfolio executes a catalog check, the portfolio runner 
   kind `fault`, carrying `faultModelRef`, the mitigation oracle reference and
   the requested injection site
   ([FR-015](./FR-015-preserve-role-specific-inputs.md)). The injection alters
-  only an in-process copy of adapter output, so the runner supplies the three
-  fault safety prerequisites itself.
-- The portfolio runner SHALL record the checks it executed, in execution order,
-  with their execution status and whether each passed, and SHALL bind that
+  only an in-process copy of adapter output, so the runner supplies the
+  environment and observation prerequisites itself, and supplies the injection
+  binding only when the adapter output holds the target.
+- The portfolio runner SHALL build the plan before it injects the fault. When
+  the adapter output holds the target and the fault task's `invocationAllowed`
+  is false, the runner SHALL NOT inject, and SHALL retain a `not-run` result.
+- The parity and fault results SHALL name the bound mitigation oracle with
+  relation `shared`, and each trace contribution SHALL be `derived` from one
+  result that the trace records.
+- The portfolio runner SHALL record each check as it finishes, in execution
+  order, with its execution status and whether each passed, and SHALL bind that
   record to a property of input kind `trace`, carrying `traceRef`, the clock
   profile and the completion statement.
 - The report SHALL carry an `artifacts` array of `{reference, payload}` entries,
@@ -67,9 +74,10 @@ When the bounded local portfolio executes a catalog check, the portfolio runner 
 | FR-009-AC-4 | An adapter exception returns failed results with logical outcome not-evaluated and assessed failed obligations. | Test (TC-019) |
 | FR-009-AC-5 | The manual inspection result remains not-run until a verification owner supplies a disposition. | Test (TC-020) |
 | FR-009-AC-6 | The report's claim limit states that the only fault exercised is one injected in-process adapter fault, and that no external method, parser, external fault tool, or human review is claimed. | Inspection (TC-020) |
-| FR-009-AC-7 | The fault result is satisfied only when the parity check reports the removed method as missing; a fault that cannot be injected returns a failed execution with logical outcome not-evaluated. | Test (TC-053) |
+| FR-009-AC-7 | The fault result is satisfied only when the parity check reports the removed method as missing; a fault that cannot be injected returns a failed execution with logical outcome not-evaluated, and a fault the plan does not permit is not-run and not-evaluated. | Test (TC-053) |
 | FR-009-AC-8 | The trace payload lists the executed checks in order with their outcomes, and the trace result is not-evaluated when any recorded check failed to execute. | Test (TC-053) |
 | FR-009-AC-9 | Every `review-procedure`, `oracle`, `observation`, `fault-model` and `trace` reference in the report has exactly one artifact entry, and the strict reader accepts that reference with the entry's payload bytes. | Test (TC-053) |
+| FR-009-AC-10 | The assessment reports the parity, fault and trace results as one correlated-oracle component. | Test (TC-053) |
 
 ## Dependencies
 
