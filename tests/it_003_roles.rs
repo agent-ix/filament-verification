@@ -519,21 +519,13 @@ fn it_003_fault_and_trace_results_follow_the_executed_checks() {
     assert!(!fault_task_allowed(&lost));
     assert!(fault_task_allowed(&report));
 
-    // The policy is current through `validUntil` itself.
-    let at_limit = run_bounded_portfolio("it-003", "2027-01-23T00:00:00Z", &catalog())
-        .expect("portfolio at the policy limit");
-    assert_eq!(at_limit["plan"]["policyRef"]["freshness"], "current");
-    assert!(fault_task_allowed(&at_limit));
-
-    // One second later it has expired, so the plan blocks the fault task.
-    let stale = run_bounded_portfolio("it-003", "2027-01-23T00:00:01Z", &catalog())
-        .expect("stale policy portfolio");
-    assert_eq!(stale["plan"]["policyRef"]["freshness"], "stale");
-    assert!(!fault_task_allowed(&stale));
-    assert_eq!(stale["results"][3]["execution"]["status"], "not-run");
-    assert_eq!(stale["results"][3]["logical"]["outcome"], "not-evaluated");
-    assert_eq!(stale["results"][4]["logical"]["outcome"], "not-evaluated");
-    assert_eq!(events(&stale)[2]["execution"], "not-run");
+    // No date is authored into the policy, so the run date does not expire it.
+    for produced_at in [PRODUCED_AT, "2036-12-24T12:00:00Z"] {
+        let dated = run_bounded_portfolio("it-003", produced_at, &catalog())
+            .expect("dated portfolio");
+        assert_eq!(dated["plan"]["policyRef"]["freshness"], "current");
+        assert!(fault_task_allowed(&dated));
+    }
 
     let failed = run_bounded_portfolio_with_adapter("it-003", PRODUCED_AT, &catalog(), |_| {
         Err(VerificationError::new(

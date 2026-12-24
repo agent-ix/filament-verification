@@ -117,9 +117,6 @@ trace `trace:local-catalog-portfolio`. The report's `artifacts` array holds a
 can admit each one. The run emits no `review-disposition`; the caller supplies
 it.
 
-The selection policy of this run is valid until 2027-01-23T00:00:00Z. A run
-dated later plans the policy as stale and reports the fault as `not-run`.
-
 ## Values
 
 | Dimension | Values |
