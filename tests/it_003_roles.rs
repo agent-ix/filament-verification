@@ -457,12 +457,12 @@ fn it_003_sc_04_explicit_nulls_and_empty_features_survive_generated_types() {
     validate_plan_value(input).expect("input root with explicit nulls");
     validate_contract(result.clone()).expect("result root with explicit nulls");
     for member in ["language", "semanticProfile"] {
-        validate_plan_value(&without(input, "/policyRef/sourceRef/value", member))
+        validate_plan_value(&without(input, "/inventory/0/propertyRef/value", member))
             .expect_err("input root omitting a nullable member");
         validate_contract(without(result, "/propertyRef/value", member))
             .expect_err("result root omitting a nullable member");
     }
-    validate_plan_value(&former_shape(input, "/policyRef/sourceRef/value"))
+    validate_plan_value(&former_shape(input, "/inventory/0/propertyRef/value"))
         .expect_err("former input shape");
     validate_contract(former_shape(result, "/propertyRef/value")).expect_err("former result shape");
 }
@@ -519,7 +519,7 @@ fn it_003_sc_03_report_binds_producer_references_and_the_external_disposition() 
     let mut named = Vec::new();
     produced_references(&core, &mut named);
     let emitted = artifacts(&report);
-    assert!(!named.is_empty());
+    assert_ne!(named.len(), 0);
     for reference in &named {
         assert!(
             emitted.iter().any(|(candidate, _)| candidate == reference),
