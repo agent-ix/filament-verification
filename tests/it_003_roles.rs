@@ -640,31 +640,9 @@ fn replace_review_procedure(value: &mut Value, procedure: &Value) {
     }
 }
 
-/// The real report assembler over a native parser run. The report names the
-/// portfolio's review procedure and the oracles and observations of that run.
+/// Every decided result of a parser run cites an observation of its own outcome.
 #[cfg(target_os = "linux")]
-#[trace("TC-053", "FR-019-AC-8", "FR-017-AC-1", "FR-017-AC-2", "IT-003")]
-#[test]
-fn it_003_sc_03_report_binds_producer_references_and_the_external_disposition() {
-    use filament_verification::report::{DispositionInput, assemble_portfolio_report};
-    use native_fixture::{Candidate, collect, measured_report_core, request};
-
-    const REVIEWER: &str = "agent-ix-verification-owner";
-    let report = portfolio();
-    let (procedure, procedure_payload) = artifact_of(&report, "review-procedure");
-    let validated_procedure =
-        read(&procedure, &procedure, &procedure_payload).expect("emitted procedure");
-    let references = proofs(&report);
-
-    let candidate = Candidate::new();
-    let (mut request, _) = request(&candidate, "fixture:formatted");
-    replace_review_procedure(&mut request.plan, &procedure);
-    request.observe_run = true;
-    let measured = collect(&candidate.executor(), &request, &references);
-    let core = measured_report_core(&measured);
-    let mut named = Vec::new();
-    produced_references(&core, &mut named);
-    let observed = measured.run_artifacts();
+fn assert_run_observations(core: &Value, observed: &[Value]) {
     let mut run_reader = SharedReferenceReader::new(ReferenceSupport {
         wire_versions: BTreeMap::from([(RUN_WIRE.to_owned(), BTreeSet::from(["1".to_owned()]))]),
         ..ReferenceSupport::default()
@@ -699,6 +677,34 @@ fn it_003_sc_03_report_binds_producer_references_and_the_external_disposition() 
             assert_eq!(payload[member], result[member], "{member}");
         }
     }
+}
+
+/// The real report assembler over a native parser run. The report names the
+/// portfolio's review procedure and the oracles and observations of that run.
+#[cfg(target_os = "linux")]
+#[trace("TC-053", "FR-019-AC-8", "FR-017-AC-1", "FR-017-AC-2", "IT-003")]
+#[test]
+fn it_003_sc_03_report_binds_producer_references_and_the_external_disposition() {
+    use filament_verification::report::{DispositionInput, assemble_portfolio_report};
+    use native_fixture::{Candidate, collect, measured_report_core, request};
+
+    const REVIEWER: &str = "agent-ix-verification-owner";
+    let report = portfolio();
+    let (procedure, procedure_payload) = artifact_of(&report, "review-procedure");
+    let validated_procedure =
+        read(&procedure, &procedure, &procedure_payload).expect("emitted procedure");
+    let references = proofs(&report);
+
+    let candidate = Candidate::new();
+    let (mut request, _) = request(&candidate, "fixture:formatted");
+    replace_review_procedure(&mut request.plan, &procedure);
+    request.observe_run = true;
+    let measured = collect(&candidate.executor(), &request, &references);
+    let core = measured_report_core(&measured);
+    let mut named = Vec::new();
+    produced_references(&core, &mut named);
+    let observed = measured.run_artifacts();
+    assert_run_observations(&core, observed);
     let emitted = artifacts(&report);
     assert_ne!(named.len(), 0);
     for reference in &named {
