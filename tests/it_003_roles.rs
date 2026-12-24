@@ -520,10 +520,10 @@ fn it_003_fault_and_trace_results_follow_the_executed_checks() {
     assert!(fault_task_allowed(&report));
 
     // The policy is current through `validUntil` itself.
-    let last = run_bounded_portfolio("it-003", "2027-01-23T00:00:00Z", &catalog())
+    let at_limit = run_bounded_portfolio("it-003", "2027-01-23T00:00:00Z", &catalog())
         .expect("portfolio at the policy limit");
-    assert_eq!(last["plan"]["policyRef"]["freshness"], "current");
-    assert!(fault_task_allowed(&last));
+    assert_eq!(at_limit["plan"]["policyRef"]["freshness"], "current");
+    assert!(fault_task_allowed(&at_limit));
 
     // One second later it has expired, so the plan blocks the fault task.
     let stale = run_bounded_portfolio("it-003", "2027-01-23T00:00:01Z", &catalog())
