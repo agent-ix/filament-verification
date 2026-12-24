@@ -13,8 +13,8 @@ use filament_verification::bounded_portfolio::{
 };
 use filament_verification::catalog::adapt_quoin_catalog;
 use filament_verification::contracts::{
-    VerificationError, VerificationErrorCode, validate_contract, validate_plan_value,
-    validate_shared_reference_v2, wire,
+    VerificationError, VerificationErrorCode, shared_reference::validate_shared_reference_v2,
+    validate_contract, validate_plan_value, wire,
 };
 use filament_verification::evidence::assess_evidence;
 use filament_verification::shared_reference::{
