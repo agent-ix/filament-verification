@@ -1013,17 +1013,24 @@ fn methods_mut(value: &mut Value) -> Result<&mut Vec<Value>, VerificationError> 
 }
 
 #[cfg(test)]
+#[path = "../tests/support/current_reference.rs"]
+mod current_reference;
+
+#[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
 
+    use super::current_reference::current_specimen;
     use super::*;
     use crate::shared_reference::validate_proof_consistency;
 
     #[trace("TC-053", "FR-016-AC-8")]
     #[test]
     fn published_plan_proofs_agree_with_emitted_bytes() {
-        let catalog = serde_json::from_str(include_str!("../fixtures/quoin-catalog-export.json"))
-            .expect("catalog fixture");
+        let catalog = current_specimen(
+            serde_json::from_str(include_str!("../fixtures/quoin-catalog-export.json"))
+                .expect("catalog fixture"),
+        );
         let (report, mut proofs) = run_portfolio(
             "it-003",
             "2026-09-07T12:00:00Z",
