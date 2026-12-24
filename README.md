@@ -99,13 +99,26 @@ Pass producer-generated records to the current command-line routes:
 ```sh
 cargo run --locked --bin validate-fixtures
 cargo run --locked --bin render-fixtures -- current-portfolio.json current-results.json
-cargo run --locked --bin run-bounded-portfolio -- "$(git rev-parse HEAD)" 2026-09-08T02:00:00Z current-quoin-catalog.json
+cargo run --locked --bin run-bounded-portfolio -- "$(git rev-parse HEAD)" 2026-12-24T12:00:00Z current-quoin-catalog.json
 ```
 
 `run-bounded-portfolio` checks catalog field parity keyed by `techniqueId` and
 permutation invariance. A violated check or a failed execution is kept as its
 own `TechniqueResult`, and an `inspection` result stays `not-run` until a
 person records the disposition.
+
+The same run also injects one fault: it removes the catalog method with the
+lowest ID from an in-process copy of the adapter output and requires the parity
+check to report it as missing (fault model `omit-adapted-technique`). It records
+each executed check in order, with its status and whether it passed, as the
+trace `trace:local-catalog-portfolio`. The report's `artifacts` array holds a
+`{reference, payload}` entry for every `review-procedure`, `oracle`,
+`observation`, `fault-model` and `trace` reference it names, so a strict reader
+can admit each one. The run emits no `review-disposition`; the caller supplies
+it.
+
+The selection policy of this run is valid until 2027-01-23T00:00:00Z. A run
+dated later plans the policy as stale and reports the fault as `not-run`.
 
 ## Values
 

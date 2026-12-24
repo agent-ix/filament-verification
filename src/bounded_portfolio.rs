@@ -445,8 +445,8 @@ fn build_portfolio_plan(
     trace: Option<&str>,
 ) -> Result<(Value, Vec<ValidatedSharedReference>, RetainedArtifacts), VerificationError> {
     let policy = json!({
-        "contractVersion": contract_version(), "kind": "SelectionPolicy", "policyId": "POLICY-LOCAL-CATALOG-PORTFOLIO", "version": "1",
-        "validUntil": "2026-10-07T00:00:00Z", "sourceRef": artifact_ref("source", "policy:local-catalog-portfolio", source_revision),
+        "contractVersion": contract_version(), "kind": "SelectionPolicy", "policyId": "POLICY-LOCAL-CATALOG-PORTFOLIO", "version": "2",
+        "validUntil": "2027-01-23T00:00:00Z", "sourceRef": artifact_ref("source", "policy:local-catalog-portfolio", source_revision),
         "provenance": {"kind": "project-authored", "standardDerived": false, "rights": "AGPL-3.0-or-later"},
         "rules": [
             {"ruleId": "fixed-parity", "priority": "required", "explanation": "Compare every field with the pinned existing behavior."},
