@@ -27,6 +27,7 @@ const PRODUCER: &str = "filament-verification-local-portfolio";
 const ADAPTER: &str = "native-rust";
 const MANUAL_PROCEDURE: &str =
     "A human owner decides whether the provisional boundary is accepted.";
+const FAULT_PROPERTY: &str = "LOCAL-CATALOG-FAULT";
 const FAULT_SITE: &str = "catalog adapter output";
 const CLOCK_PROFILE: &str = "event-indexed";
 const TRACE_COMPLETION: &str = "every executed portfolio check is recorded in order";
@@ -87,6 +88,19 @@ pub fn run_bounded_portfolio_with_adapter<F>(
 where
     F: Fn(&Value) -> Result<Value, VerificationError>,
 {
+    run_portfolio(source_revision, produced_at, catalog, adapter).map(|(report, _)| report)
+}
+
+/// The report together with the proofs its published plan was built from.
+fn run_portfolio<F>(
+    source_revision: &str,
+    produced_at: &str,
+    catalog: &Value,
+    adapter: F,
+) -> Result<(Value, Vec<ValidatedSharedReference>), VerificationError>
+where
+    F: Fn(&Value) -> Result<Value, VerificationError>,
+{
     let source_digest = validate_portfolio_inputs(source_revision, produced_at, catalog)?;
     let target = fault_target(catalog)?;
     let target_present = target
@@ -94,15 +108,24 @@ where
         .is_some_and(|target| adapter_output_holds(catalog, &adapter, target));
     let fault_model = fault_model_payload(target.as_deref())?;
     let (properties, run_ref) = build_properties(source_revision, &source_digest)?;
-    let (plan, mut retained) = build_portfolio_plan(
-        source_revision,
-        produced_at,
-        &properties,
-        catalog,
-        &fault_model,
-        target_present,
-    )?;
-    let fault_permitted = fault_task_permitted(&plan)?;
+    let plan_over = |planned: &[Value], trace: Option<&str>| {
+        build_portfolio_plan(
+            source_revision,
+            produced_at,
+            planned,
+            catalog,
+            &fault_model,
+            target_present,
+            trace,
+        )
+    };
+    // The gate is read before any check runs, so no trace exists for it yet.
+    let fault_gate = properties
+        .iter()
+        .filter(|property| property["propertyId"] == FAULT_PROPERTY)
+        .cloned()
+        .collect::<Vec<_>>();
+    let fault_permitted = fault_task_permitted(&plan_over(&fault_gate, None)?.0)?;
 
     let mut log = CheckLog::default();
     let parity = log.run("catalog-parity", || check_catalog_parity(catalog, &adapter));
@@ -120,7 +143,8 @@ where
         None => log.run("injected-fault-detection", || Err(fault_not_injected())),
     };
     let trace = observe(|| check_trace_complete(&log));
-    retained.push(retain_trace(&properties, trace_payload(&log)?)?);
+    let (plan, plan_references, mut retained) =
+        plan_over(&properties, Some(&trace_payload(&log)?))?;
     let mut results = build_results(
         &properties,
         produced_at,
@@ -138,7 +162,7 @@ where
         &json!({"inventory": properties, "results": results, "asOf": produced_at}),
         &evidence_references,
     )?;
-    Ok(json!({
+    let report = json!({
         "schemaVersion": "filament-verification/local-portfolio-report/v1",
         "claimLimit": "Actual local adapter checks and one injected in-process adapter fault only; no external method, parser, external fault tool, or human review is claimed.",
         "sourceRevision": source_revision, "producedAt": produced_at,
@@ -146,7 +170,8 @@ where
         "runEffort": {"unitMilliseconds": parity.elapsed_milliseconds, "metamorphicMilliseconds": permutation.elapsed_milliseconds, "faultMilliseconds": fault.elapsed_milliseconds, "manual": "pending verification-owner"},
         "plan": plan, "results": results, "assessment": assessment,
         "artifacts": produced_artifacts(retained),
-    }))
+    });
+    Ok((report, plan_references))
 }
 
 /// Checks in the order they finished.
@@ -196,29 +221,10 @@ where
 }
 
 fn fault_task_permitted(plan: &Value) -> Result<bool, VerificationError> {
-    let task_id = verification_task_id("LOCAL-CATALOG-FAULT", "fault-injection");
+    let task_id = verification_task_id(FAULT_PROPERTY, "fault-injection");
     Ok(arrays_field(plan, "tasks", "portfolio plan")?
         .iter()
         .any(|task| task["taskId"] == task_id.as_str() && task["invocationAllowed"] == true))
-}
-
-/// The trace envelope with the payload recorded by this run, read strictly.
-fn retain_trace(
-    properties: &[Value],
-    payload: String,
-) -> Result<(Value, String), VerificationError> {
-    let reference = properties
-        .iter()
-        .find_map(|property| property["input"].get("traceRef"))
-        .ok_or_else(|| {
-            VerificationError::new(
-                VerificationErrorCode::InvalidInput,
-                "local portfolio has no trace property",
-            )
-        })?;
-    let retained = (reference.clone(), payload);
-    validate_portfolio_artifact_envelopes(&vec![retained.clone()])?;
-    Ok(retained)
 }
 
 /// Replaces the per-result default where results share an oracle or derive from
@@ -436,7 +442,8 @@ fn build_portfolio_plan(
     catalog: &Value,
     fault_model: &str,
     target_present: bool,
-) -> Result<(Value, RetainedArtifacts), VerificationError> {
+    trace: Option<&str>,
+) -> Result<(Value, Vec<ValidatedSharedReference>, RetainedArtifacts), VerificationError> {
     let policy = json!({
         "contractVersion": contract_version(), "kind": "SelectionPolicy", "policyId": "POLICY-LOCAL-CATALOG-PORTFOLIO", "version": "1",
         "validUntil": "2026-10-07T00:00:00Z", "sourceRef": artifact_ref("source", "policy:local-catalog-portfolio", source_revision),
@@ -466,7 +473,7 @@ fn build_portfolio_plan(
         .filter(|(kind, _)| target_present || *kind != "injection-binding")
         .map(|(kind, id)| json!({"kind": kind, "id": id}))
         .collect::<Vec<_>>();
-    let selections = SELECTIONS.into_iter().map(|(property, technique, priority)| json!({
+    let selections = SELECTIONS.into_iter().filter(|(id, _, _)| properties.iter().any(|property| property["propertyId"] == *id)).map(|(property, technique, priority)| json!({
         "propertyId": property, "techniqueId": technique, "applicability": "applicable", "priority": priority,
         "reasons": [{"rule": "project-authored", "value": property}],
     })).collect::<Vec<_>>();
@@ -476,19 +483,18 @@ fn build_portfolio_plan(
         "budget": {"wallClockSeconds": 10, "parallelism": 1},
     });
     let (references, retained) =
-        validate_portfolio_planning_references(&request, catalog, fault_model)?;
-    Ok((build_verification_plan(&request, &references)?, retained))
+        validate_portfolio_planning_references(&request, catalog, fault_model, trace)?;
+    let plan = build_verification_plan(&request, &references)?;
+    Ok((plan, references, retained))
 }
 
 fn validate_portfolio_planning_references(
     request: &Value,
     catalog: &Value,
     fault_model: &str,
+    trace: Option<&str>,
 ) -> Result<(Vec<ValidatedSharedReference>, RetainedArtifacts), VerificationError> {
     let mut retained = RetainedArtifacts::new();
-    // The plan needs a proof for the trace before any check has run. It reads
-    // the declaration, which is not retained; `retain_trace` adds the record.
-    let mut declared = RetainedArtifacts::new();
     for property in arrays_field(request, "properties", "portfolio request")? {
         let input = field(property, "input", "portfolio property")?;
         let mut retain = |name: &str, payload: String| {
@@ -503,12 +509,15 @@ fn validate_portfolio_planning_references(
                 retain("faultModelRef", fault_model.to_owned())?;
                 retain("mitigationOracleRef", ORACLE_SOURCE.to_owned())?;
             }
-            "trace" => declared.push((
-                field(input, "traceRef", "portfolio property input")?.clone(),
-                encode_local_artifact(&json!({
-                    "clockProfile": CLOCK_PROFILE, "completion": TRACE_COMPLETION,
-                }))?,
-            )),
+            "trace" => {
+                let recorded = trace.ok_or_else(|| {
+                    VerificationError::new(
+                        VerificationErrorCode::InvalidInput,
+                        "a trace property is planned only over a recorded trace",
+                    )
+                })?;
+                retain("traceRef", recorded.to_owned())?;
+            }
             _ => {
                 return Err(VerificationError::new(
                     VerificationErrorCode::InvalidInput,
@@ -517,8 +526,7 @@ fn validate_portfolio_planning_references(
             }
         }
     }
-    declared.extend(retained.iter().cloned());
-    Ok((validate_portfolio_artifact_envelopes(&declared)?, retained))
+    Ok((validate_portfolio_artifact_envelopes(&retained)?, retained))
 }
 
 fn validate_portfolio_result_references(
@@ -1002,4 +1010,36 @@ fn methods_mut(value: &mut Value) -> Result<&mut Vec<Value>, VerificationError> 
                 "catalog methods must be an array",
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::shared_reference::validate_proof_consistency;
+
+    #[trace("TC-053", "FR-016-AC-8")]
+    #[test]
+    fn published_plan_proofs_agree_with_emitted_bytes() {
+        let catalog = serde_json::from_str(include_str!("../fixtures/quoin-catalog-export.json"))
+            .expect("catalog fixture");
+        let (report, mut proofs) = run_portfolio(
+            "it-003",
+            "2026-09-07T12:00:00Z",
+            &catalog,
+            adapt_quoin_catalog,
+        )
+        .expect("portfolio");
+        let emitted = arrays_field(&report, "artifacts", "report")
+            .expect("artifacts")
+            .iter()
+            .map(|artifact| {
+                let payload = string_field(artifact, "payload", "artifact").expect("payload");
+                (artifact["reference"].clone(), payload.to_owned())
+            })
+            .collect();
+        proofs.extend(validate_portfolio_artifact_envelopes(&emitted).expect("emitted artifacts"));
+        validate_proof_consistency(&proofs).expect("one content per reference");
+    }
 }
