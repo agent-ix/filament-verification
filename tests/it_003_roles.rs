@@ -87,7 +87,11 @@ fn reader() -> SharedReferenceReader {
             BTreeSet::from(["1".to_owned(), "2".to_owned()]),
         )]),
         features: BTreeSet::from(["a".to_owned(), "b".to_owned()]),
-        ..ReferenceSupport::default()
+        language_editions: BTreeMap::from([("language".into(), BTreeSet::from(["1".into()]))]),
+        semantic_profile_versions: BTreeMap::from([(
+            "profile".into(),
+            BTreeSet::from(["1".into()]),
+        )]),
     })
 }
 
@@ -353,6 +357,9 @@ fn it_003_sc_03_semantic_projection_of_an_emitted_reference() {
         VerificationErrorCode::IdentityMismatch
     );
 
+    // Required features are only meaningful under a language and a profile.
+    artifact["value"]["language"] = json!({"identity": "language", "edition": "1"});
+    artifact["value"]["semanticProfile"] = json!({"identity": "profile", "version": "1"});
     artifact["value"]["requiredFeatures"] = json!(["a", "b"]);
     let projection = semantic_of(&artifact);
     read_semantic(&projection, &artifact).expect("projection of an emitted reference");
@@ -391,10 +398,10 @@ fn it_003_sc_03_semantic_projection_of_an_emitted_reference() {
     for (member, replacement) in [
         ("requiredFeatures", json!(["a"])),
         ("requiredFeatures", json!(["a", "a"])),
-        ("language", json!({"identity": "language", "edition": "1"})),
+        ("language", Value::Null),
         (
             "semanticProfile",
-            json!({"identity": "profile", "version": "1"}),
+            json!({"identity": "profile", "version": "2"}),
         ),
     ] {
         let mut mismatched = projection.clone();
