@@ -38,9 +38,15 @@ When the bounded local portfolio executes a catalog check, the portfolio runner 
   only an in-process copy of adapter output, so the runner supplies the
   environment and observation prerequisites itself, and supplies the injection
   binding only when the adapter output holds the target.
-- The portfolio runner SHALL build the plan before it injects the fault. When
-  the adapter output holds the target and the fault task's `invocationAllowed`
-  is false, the runner SHALL NOT inject, and SHALL retain a `not-run` result.
+- Before any check runs, the portfolio runner SHALL build a gate plan over the
+  fault property alone. When the adapter output holds the target and the gate
+  plan's fault task has `invocationAllowed` false, the runner SHALL NOT inject,
+  and SHALL retain a `not-run` result. The published plan is a second plan,
+  built after the checks over the whole inventory and the recorded trace.
+- The selection policy of the portfolio SHALL carry a `validUntil` 30 days after
+  the date it was authored or renewed. A renewal is a reviewed source change
+  that raises the policy version. A run after `validUntil` plans against a stale
+  policy ([FR-005](./FR-005-build-verification-plans.md)-AC-4).
 - The parity and fault results SHALL name the bound mitigation oracle with
   relation `shared`, and each trace contribution SHALL be `derived` from one
   result that the trace records.
@@ -78,6 +84,7 @@ When the bounded local portfolio executes a catalog check, the portfolio runner 
 | FR-009-AC-8 | The trace payload lists the executed checks in order with their outcomes, and the trace result is not-evaluated when any recorded check failed to execute. | Test (TC-053) |
 | FR-009-AC-9 | Every `review-procedure`, `oracle`, `observation`, `fault-model` and `trace` reference in the report has exactly one artifact entry, and the strict reader accepts that reference with the entry's payload bytes. | Test (TC-053) |
 | FR-009-AC-10 | The assessment reports the parity, fault and trace results as one correlated-oracle component. | Test (TC-053) |
+| FR-009-AC-11 | A run at the selection policy's `validUntil` plans the policy as current and permits the fault task; a run one second later plans it as stale, and the fault result is not-run and not-evaluated. | Test (TC-053) |
 
 ## Dependencies
 

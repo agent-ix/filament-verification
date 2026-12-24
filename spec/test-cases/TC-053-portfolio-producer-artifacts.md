@@ -26,7 +26,8 @@ through the strict reader. Mutate role, identity, supported and unsupported wire
 and payload. Read a semantic projection of an emitted reference, with changed,
 duplicate and unknown features and an inner and outer mismatch. Run the
 portfolio with an adapter that loses the fault target, with a failing adapter and
-with an expired policy. Run the parser portfolio with run observations selected
+at and just after the policy's `validUntil`. Run the parser portfolio with run
+observations selected
 and assemble a report that names the emitted review procedure and that run's
 oracles and observations, supplying the disposition as the external caller.
 Round trip explicit-null and empty-array references through the generated
